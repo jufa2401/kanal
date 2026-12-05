@@ -17,7 +17,7 @@ There are no screenshots here: every screen shows DR's programme artwork, channe
 | | App | For | Status |
 |---|---|---|---|
 | [`native/`](native) | **Kanal** for TV (`kanal-tv` 0.11.0, app id `dk.kanal.tv`) | LG webOS TVs with root (Homebrew Channel) | In daily use on one LG CX (webOS 5.6.2); webosbrew's SDL3 on the GPU, the TV's SDL2 as fallback |
-| [`desktop/`](desktop) | **Kanal** (`kanal` 0.9.0, bundle id `dk.kanal.desktop`) | macOS 12+ (AVPlayer); Wayland Linux (GStreamer) | macOS in daily use; Linux builds and installs (see Tested on) |
+| [`desktop/`](desktop) | **Kanal** (`kanal` 0.9.0, bundle id `dk.kanal.desktop`) | macOS 12+ (AVPlayer); Wayland Linux (GStreamer) | macOS in daily use; Linux runs on one GNOME/NVIDIA PC (see Tested on) |
 | [`native/core/`](native/core) | `kanal-core` | both apps | DR's API, HLS, subtitles, login, settings, programme progress, live guide, scrub previews |
 
 What is done, what was tested where and what is still open: [native/PARITY.md](native/PARITY.md) (TV) and
@@ -30,7 +30,7 @@ What is done, what was tested where and what is still open: [native/PARITY.md](n
 | LG OLED65CX6LA (2020, board O20_DVB_EU) | webOS TV 5.6.2, firmware 04.64.00, rooted with Homebrew Channel 0.8.0 | TV app | Daily use: live channels, on-demand playback, series navigation, scrub previews, DR login; SDL3 on the GPU (OpenGL ES 2, vsync; 1920x1080 UI on the 3840x2160 120 Hz panel) |
 | MacBook Pro 16" 2021 (MacBookPro18,2), Apple M1 Max, 64 GB | macOS 27.2.1 | desktop app | Daily use incl. DR login, live and on-demand, PiP, media keys |
 | Mac mini (Macmini9,1), Apple M1, 8 GB | macOS 27.2.1 | desktop app | Build/test host, screenshots, scrubbing and memory checks (logged out) |
-| Wayland Linux | — | desktop app | Not tested yet (builds untested on real hardware) |
+| Desktop PC, AMD Ryzen 5 3600X, NVIDIA GeForce RTX 3060 Ti, 2560x1440 165 Hz | CachyOS, GNOME Shell 51.2 on Wayland, NVIDIA 580xx then 620.85 (open), GStreamer 1.28.9 | desktop app | Built natively and run in the GNOME session: live and on-demand (incl. AES-128) in a window and full screen, the Live box, 0 dropped frames; Videoafkodning (NVDEC vs software H.264, with power measurements); MPRIS, keep-awake, Secret Service login store (logged out, no DR login yet) |
 
 Other webOS versions/models: untested (the app needs root/Homebrew Channel; SDL3 falls back to the TV's SDL2 if it can't start).
 

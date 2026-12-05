@@ -17,6 +17,7 @@
 #   KANAL_BUILD_DIR      the directory there (default kanal-build; one per worktree when several builds run at once)
 #   KANAL_MIN_FREE_GB    refuse to build with less free disk there (default 6)
 #   KANAL_BUILD_JOBS     cargo jobs there (default 6)
+#   KANAL_DR_CLIENT_ID   DR's login client id, compiled in (optional; without it the build works logged out)
 #
 # Steps: 1. rsync desktop/ and native/ (sources only: no target, .git, dist) to $KANAL_BUILD_HOST:~/$DIR/,
 # so ../native/core resolves as in the repo; 2. refuse to build when the host has less than $KANAL_MIN_FREE_GB
@@ -78,7 +79,7 @@ fi
 remote() {
     # $1: the cargo subcommand line (release only)
     ssh -o BatchMode=yes "$HOST" \
-        "cd ~/$DIR/desktop && PATH=\$HOME/.cargo/bin:\$PATH KANAL_COMMIT=$commit CARGO_BUILD_JOBS=$JOBS nice -n 10 cargo $1"
+        "cd ~/$DIR/desktop && PATH=\$HOME/.cargo/bin:\$PATH KANAL_COMMIT=$commit KANAL_DR_CLIENT_ID=${KANAL_DR_CLIENT_ID:-} CARGO_BUILD_JOBS=$JOBS nice -n 10 cargo $1"
 }
 
 if [[ "$MODE" == test || "$MODE" == both ]]; then

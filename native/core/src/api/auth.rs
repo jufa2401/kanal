@@ -22,8 +22,19 @@ use super::store::{Store, keys};
 
 pub const OIDC: &str = "https://login-legacy.dr.dk/oidc";
 pub const API: &str = "https://production.dr-massive.com/api";
-/// OAuth client id of DR's TV login
-pub const CLIENT_ID: &str = "REDACTED-SET-KANAL_DR_CLIENT_ID";
+/// The environment variable with the OAuth client id of DR's TV login. The id is not in the source: it is read when
+/// the app starts and, failing that, compiled in from the same variable at build time (the TV app has no environment
+/// of its own, so its build must have it set). Without it the app works logged out and the login says so.
+pub const CLIENT_ID_ENV: &str = "KANAL_DR_CLIENT_ID";
+
+/// The client id this build uses: the variable at run time first, then the one compiled in; blank counts as unset
+pub fn configured_client_id() -> Option<String> {
+    pick_client_id(std::env::var(CLIENT_ID_ENV).ok().as_deref(), option_env!("KANAL_DR_CLIENT_ID"))
+}
+
+fn pick_client_id(runtime: Option<&str>, built: Option<&str>) -> Option<String> {
+    [runtime, built].into_iter().flatten().map(str::trim).find(|id| !id.is_empty()).map(String::from)
+}
 pub const SCOPE: &str = "openid offline_access profile email roles tracking";
 pub const DEVICE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
 /// DR issues catalogue tokens per device type; this is the TV type
@@ -304,6 +315,8 @@ struct Inner {
     on_ended: Mutex<Option<Callback>>,
     clock: Box<dyn Fn() -> i64 + Send + Sync>,
     sleep: Box<dyn Fn(Duration) + Send + Sync>,
+    /// DR's OAuth client id (`CLIENT_ID_ENV`); None: logging in and renewing are not possible
+    client_id: Option<String>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -332,6 +345,21 @@ impl Auth {
 
     /// For tests: another clock and sleep
     pub fn with(store: Arc<Store>, http: Arc<dyn Http>, clock: Box<dyn Fn() -> i64 + Send + Sync>, sleep: Box<dyn Fn(Duration) + Send + Sync>) -> Auth {
+        #[cfg(not(test))]
+        let client_id = configured_client_id();
+        #[cfg(test)]
+        let client_id = Some(tests::TEST_CLIENT_ID.to_string());
+        Auth::with_client_id(store, http, clock, sleep, client_id)
+    }
+
+    /// As `with`, with a given client id (None: not configured)
+    pub fn with_client_id(
+        store: Arc<Store>,
+        http: Arc<dyn Http>,
+        clock: Box<dyn Fn() -> i64 + Send + Sync>,
+        sleep: Box<dyn Fn(Duration) + Send + Sync>,
+        client_id: Option<String>,
+    ) -> Auth {
         let session = store.load::<Session>(keys::SESSION);
         Auth {
             inner: Arc::new(Inner {
@@ -343,6 +371,7 @@ impl Auth {
                 on_ended: Mutex::new(None),
                 clock,
                 sleep,
+                client_id,
             }),
         }
     }
@@ -449,13 +478,22 @@ impl Auth {
 
     /// Ask DR for a code to show
     pub fn start_login(&self) -> Result<DeviceCode, HttpError> {
-        let raw = http::post_form(&*self.inner.http, &format!("{OIDC}/device/authorize"), &[("client_id", CLIENT_ID), ("scope", SCOPE)])?;
+        let Some(client_id) = self.inner.client_id.as_deref() else {
+            return Err(HttpError {
+                status: 0,
+                url: format!("{OIDC}/device/authorize"),
+                message: format!("DR login is not configured: {CLIENT_ID_ENV} was not set for this build"),
+                body: String::new(),
+            });
+        };
+        let raw = http::post_form(&*self.inner.http, &format!("{OIDC}/device/authorize"), &[("client_id", client_id), ("scope", SCOPE)])?;
         to_device_code(&raw, self.now()).ok_or(HttpError { status: 200, url: format!("{OIDC}/device/authorize"), message: "no code".into(), body: String::new() })
     }
 
     /// Poll until the user has approved the code (or it ran out, or was denied): blocks, checking `cancelled`
     /// at least every 200 ms
     pub fn wait_for_login(&self, code: &DeviceCode, cancelled: &dyn Fn() -> bool) -> Result<(), LoginFailure> {
+        let Some(client_id) = self.inner.client_id.as_deref() else { return Err(LoginFailure::Failed) };
         let mut interval = code.interval_ms;
         loop {
             self.nap(interval, cancelled);
@@ -468,7 +506,7 @@ impl Auth {
             let reply = http::post_form(
                 &*self.inner.http,
                 &format!("{OIDC}/token"),
-                &[("grant_type", DEVICE_GRANT), ("device_code", &code.device_code), ("client_id", CLIENT_ID)],
+                &[("grant_type", DEVICE_GRANT), ("device_code", &code.device_code), ("client_id", client_id)],
             );
             match reply {
                 Ok(oidc) => {
@@ -619,10 +657,11 @@ impl Auth {
         if self.refresh_tokens(&s, &refreshable).is_some() {
             return;
         }
+        let Some(client_id) = self.inner.client_id.as_deref() else { return };
         let reply = http::post_form(
             &*self.inner.http,
             &format!("{OIDC}/token"),
-            &[("grant_type", "refresh_token"), ("refresh_token", &s.refresh_token), ("client_id", CLIENT_ID)],
+            &[("grant_type", "refresh_token"), ("refresh_token", &s.refresh_token), ("client_id", client_id)],
         );
         match reply {
             Ok(oidc) => {
@@ -679,6 +718,26 @@ mod tests {
     use std::sync::atomic::AtomicI64;
 
     const T0: i64 = 1_800_000_000_000;
+    /// The client id every test Auth gets (the real one is not in the source)
+    pub(crate) const TEST_CLIENT_ID: &str = "test-client-id";
+
+    #[test]
+    fn the_client_id_comes_from_run_time_then_build_time_and_blank_is_unset() {
+        assert_eq!(pick_client_id(Some("run"), Some("built")).as_deref(), Some("run"));
+        assert_eq!(pick_client_id(None, Some("built")).as_deref(), Some("built"));
+        assert_eq!(pick_client_id(Some("  "), Some(" built ")).as_deref(), Some("built"));
+        assert_eq!(pick_client_id(Some(""), None), None);
+        assert_eq!(pick_client_id(None, None), None);
+    }
+
+    #[test]
+    fn without_a_client_id_the_login_says_so_and_asks_dr_nothing() {
+        let http = Arc::new(MockHttp::new());
+        let auth = Auth::with_client_id(Arc::new(Store::in_memory()), http.clone(), Box::new(|| T0), Box::new(|_| {}), None);
+        let e = auth.start_login().unwrap_err();
+        assert!(e.message.contains(CLIENT_ID_ENV), "{}", e.message);
+        assert!(http.requests().is_empty());
+    }
 
     struct Rig {
         auth: Auth,
@@ -848,7 +907,7 @@ mod tests {
         r.http.on(Method::Post, &format!("{OIDC}/device/authorize"), Ok(AUTHORIZE));
         let code = r.auth.start_login().unwrap();
         let req = &r.http.requests()[0];
-        assert_eq!(req.body, http::Body::Form(vec![("client_id".into(), CLIENT_ID.into()), ("scope".into(), SCOPE.into())]));
+        assert_eq!(req.body, http::Body::Form(vec![("client_id".into(), TEST_CLIENT_ID.into()), ("scope".into(), SCOPE.into())]));
 
         let token_url = format!("{OIDC}/token");
         r.http.once(Method::Post, &token_url, Err(err(400, r#"{"error":"authorization_pending"}"#)));
@@ -863,7 +922,7 @@ mod tests {
         assert_eq!(r.now.load(Ordering::SeqCst) - start, 30_000);
         assert_eq!(r.http.count(Method::Post, &token_url), 4);
         assert_eq!(r.http.requests()[1].body, http::Body::Form(vec![
-            ("grant_type".into(), DEVICE_GRANT.into()), ("device_code".into(), "dc-123".into()), ("client_id".into(), CLIENT_ID.into())
+            ("grant_type".into(), DEVICE_GRANT.into()), ("device_code".into(), "dc-123".into()), ("client_id".into(), TEST_CLIENT_ID.into())
         ]));
 
         assert!(r.auth.is_logged_in());
@@ -1015,7 +1074,7 @@ mod tests {
         let s = r.auth.session().unwrap();
         assert_eq!((s.refresh_token.as_str(), s.name.as_str(), s.profile_id.as_str()), ("rt-1", "Ada", "pid-9"));
         let oidc = r.http.requests().into_iter().find(|q| q.url.ends_with("/oidc/token")).unwrap();
-        assert_eq!(oidc.body, http::Body::Form(vec![("grant_type".into(), "refresh_token".into()), ("refresh_token".into(), "rt-1".into()), ("client_id".into(), CLIENT_ID.into())]));
+        assert_eq!(oidc.body, http::Body::Form(vec![("grant_type".into(), "refresh_token".into()), ("refresh_token".into(), "rt-1".into()), ("client_id".into(), TEST_CLIENT_ID.into())]));
         let ex = r.http.requests().into_iter().find(|q| q.url.ends_with("/authorization/exchange")).unwrap();
         let http::Body::Json(b) = ex.body else { panic!() };
         assert_eq!(serde_json::from_str::<Value>(&b).unwrap()["userProfileId"], "pid-1");

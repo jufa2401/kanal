@@ -93,6 +93,11 @@ when started from the launcher. `cargo packager --release --formats deb,appimage
 
 ## Build from source
 
+**DR login:** the OAuth client id of DR's TV login is not in the source. Set `KANAL_DR_CLIENT_ID` when building: it is
+compiled in (the TV app has no environment of its own); the desktop app also reads it when it starts, which overrides the
+compiled-in one. Without it both apps work logged out (live, programmes, guide) and the login page says that DR login
+is not configured. `desktop/scripts/remote-build.sh` passes it on to the build host.
+
 ### TV app
 
 Needs [rustup](https://rustup.rs), [Zig](https://ziglang.org) (0.17.1 here; it is also the C++ compiler for OpenH264 and

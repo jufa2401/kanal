@@ -35,33 +35,8 @@ unsafe extern "C" {
     fn gst_wl_display_handle_context_new(display: *mut c_void) -> *mut gst::ffi::GstContext;
 }
 
-/// Hardware decoders that playbin3 may pick over libav when present (NVIDIA NVDEC, VA-API)
+/// Hardware decoders that playbin3 should pick over libav when present (NVIDIA NVDEC, VA-API)
 const HW_DECODERS: &[&str] = &["nvh264dec", "nvh265dec", "nvav1dec", "vah264dec", "vah265dec", "vaav1dec"];
-
-/// What playbin3's autoplugging does with a hardware decoder
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum HwRank {
-    /// Above libav (PRIMARY + 10)
-    Prefer,
-    /// Out of autoplugging (rank NONE): libav decodes
-    Never,
-}
-
-/// The decoder choice (`KANAL_HWDEC`: unset, "0" or "1").
-///
-/// NVDEC holds an NVIDIA GPU in its P2 power state for the whole playback: measured on an RTX 3060 Ti (DR1 1080p50,
-/// GNOME): 46.7-51.7 W at 1665 MHz with nvh264dec against 23.8-25.0 W at 210 MHz (P8, idle) with avdec_h264, which
-/// costs ~26 % of one core more (Ryzen 5 3600X) and drops nothing. So by default H.264 (all DR streams) decodes in
-/// software on NVIDIA; HEVC/AV1 (heavy in software) and VA-API (Intel/AMD, no such power state) stay in hardware.
-/// "1": NVDEC for H.264 too (the old default); "0": no hardware decoders at all.
-fn hw_rank(decoder: &str, setting: Option<&str>) -> HwRank {
-    match setting {
-        Some("0") => HwRank::Never,
-        Some("1") => HwRank::Prefer,
-        _ if decoder == "nvh264dec" => HwRank::Never,
-        _ => HwRank::Prefer,
-    }
-}
 
 struct WlState;
 
@@ -196,15 +171,12 @@ pub struct GstPlayer {
 impl GstPlayer {
     pub fn new(window: &gpui_kit::Window) -> Result<Self, String> {
         gst::init().map_err(|e| format!("GStreamer: {e}"))?;
-        // `hw_rank`: nvh264dec's own rank (PRIMARY + 1) already beats avdec's, so a decoder not wanted is taken out of
-        // autoplugging, not merely left at its rank
-        let setting = std::env::var("KANAL_HWDEC").ok();
+        // KANAL_HWDEC=0: software decoding (avdec_*). nvh264dec's own rank (PRIMARY + 1) already beats avdec's, so
+        // the hardware decoders are taken out of autoplugging, not merely left at their rank
+        let hw = std::env::var("KANAL_HWDEC").as_deref() != Ok("0");
         for name in HW_DECODERS {
             if let Some(f) = gst::ElementFactory::find(name) {
-                f.set_rank(match hw_rank(name, setting.as_deref()) {
-                    HwRank::Prefer => gst::Rank::PRIMARY + 10,
-                    HwRank::Never => gst::Rank::NONE,
-                });
+                f.set_rank(if hw { gst::Rank::PRIMARY + 10 } else { gst::Rank::NONE });
             }
         }
         let wh = HasWindowHandle::window_handle(window).map_err(|e| e.to_string())?;
@@ -408,19 +380,7 @@ fn surface_rect(r: VideoRect) -> (i32, i32, i32, i32) {
 
 #[cfg(test)]
 mod tests {
-    use super::{HwRank, VideoRect, hw_rank, surface_rect};
-
-    #[test]
-    fn h264_decodes_in_software_on_nvidia_unless_asked() {
-        assert_eq!(hw_rank("nvh264dec", None), HwRank::Never, "NVDEC's P2 state");
-        assert_eq!(hw_rank("nvh265dec", None), HwRank::Prefer);
-        assert_eq!(hw_rank("nvav1dec", None), HwRank::Prefer);
-        assert_eq!(hw_rank("vah264dec", None), HwRank::Prefer, "VA-API stays");
-        assert_eq!(hw_rank("nvh264dec", Some("1")), HwRank::Prefer);
-        assert_eq!(hw_rank("vah264dec", Some("0")), HwRank::Never);
-        assert_eq!(hw_rank("nvh265dec", Some("0")), HwRank::Never);
-        assert_eq!(hw_rank("nvh264dec", Some("yes")), HwRank::Never, "anything else: the default");
-    }
+    use super::{VideoRect, surface_rect};
 
     #[test]
     fn render_rectangle_follows_the_box_edges() {

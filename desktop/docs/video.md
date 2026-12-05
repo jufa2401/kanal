@@ -194,8 +194,10 @@ after launch, % of one core:
 
 RSS is ~450 MB (macOS: ~130 MB; the NVIDIA Vulkan driver's mappings are most of the difference).
 
-- Decoders: `playbin3` autoplugs by rank. Unless `KANAL_HWDEC=0`, `GstPlayer::new` raises the rank of the hardware
-  decoders that are present (`nvh264dec`… NVDEC, `vah264dec`… VA-API); `avdec_h264` (software) is the fallback.
+- Decoders: `playbin3` autoplugs by rank. `GstPlayer::new` raises the rank of the hardware decoders that are
+  present (`nvh264dec`… NVDEC, `vah264dec`… VA-API); `avdec_h264` (software) is the fallback. `KANAL_HWDEC=0`
+  takes the hardware decoders out (rank NONE): nvh264dec's own rank (PRIMARY + 1) beats avdec's, so merely not
+  raising it kept NVDEC.
   On the PC `nvh264dec` is picked (the `--stats` line says `decoder=nvh264dec`). There is no VA-API there
   (no nvidia-vaapi-driver), so no `vah264dec`.
 - Frames reach waylandsink as system-memory NV12 (NVDEC's output downloaded) and go to the compositor as shm:
@@ -214,6 +216,20 @@ RSS is ~450 MB (macOS: ~130 MB; the NVIDIA Vulkan driver's mappings are most of 
   video is placed in it with the sink's render rectangle (the Live box: waylandsink's surface at
   `set_position(712, 80)` in a 1280x720 window). Check the stacking with `WAYLAND_DEBUG=1`: the holder's
   `wl_subsurface.place_below(<GPUI's surface>)`, waylandsink's subsurfaces parented to the holder.
+- **The holder must commit after every render rectangle.** waylandsink moves its area subsurface with
+  `wl_subsurface.set_position`, which is the *parent's* (the holder's) pending state: until the holder commits, the
+  video keeps its old place. The holder used to commit only on window resizes, so the Live/Guide preview was drawn
+  at the box's size at the window's top left (over the channel list), the box itself black. `set_video_rect` and
+  `load` now commit the holder; `KANAL_DEBUG_VIDEO_RECT=1` logs each rect and the rectangle sent. In the log the
+  sink's `wl_subsurface#N.set_position(712, 80)` must be followed by the holder's `wl_surface#M.commit()`.
+  Coordinates are logical px at any output scale (Wayland surface coordinates; GPUI scales its own buffer), so no
+  scale factor is applied; moving the window moves the whole subsurface tree with it.
+- **Window decorations:** GPUI asks for server-side decorations; GNOME has no xdg-decoration, so the window is
+  client-decorated (`Decorations::Client`) and the app draws its own (`src/chrome.rs`): the top bar moves the window
+  (press and move), double click maximizes, right click opens GNOME's window menu, minimize/maximize/close follow
+  GNOME's `button-layout`, 6 px resize strips run inside the edges (none when maximized or tiled), and a windowed
+  full-screen player has an invisible 32 px title strip whose buttons show with the player's bar. Nothing is
+  drawn in full screen or on macOS.
 - Scrub previews (core `thumbs`, OpenH264): `cargo test --release --test thumbs_live -- --ignored encrypted` with
   626929's master passed on the PC (index 178 keyframes in 80 ms, fetch+decrypt+decode 16–24 ms per keyframe).
 - Headless tests have no audio server: set `KANAL_AUDIO_SINK="fakesink sync=true"`, which keeps the clock.

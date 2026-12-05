@@ -1,0 +1,3 @@
+Fetched by scripts/licenses.ts fetch-missing for pathfinder_simd 0.5.7:
+LICENSE-MIT  https://raw.githubusercontent.com/servo/pathfinder/HEAD/LICENSE-MIT
+LICENSE-APACHE  https://raw.githubusercontent.com/servo/pathfinder/HEAD/LICENSE-APACHE

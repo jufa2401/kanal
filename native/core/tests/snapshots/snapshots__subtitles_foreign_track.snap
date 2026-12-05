@@ -1,0 +1,42 @@
+---
+source: core/tests/snapshots.rs
+expression: at
+---
+[
+    (
+        0.0,
+        None,
+    ),
+    (
+        44.88,
+        Some(
+            "test tekst linje opdigtet tekst,\ntest tekst linje opdigtet eksempel i-",
+        ),
+    ),
+    (
+        50.0,
+        Some(
+            "test tekst linje opdigtet tekst,\ntest tekst linje opdigtet eksempel i-",
+        ),
+    ),
+    (
+        51.3,
+        None,
+    ),
+    (
+        52.0,
+        Some(
+            "- tests tekst linje opdigtet,\ntest tekst linje det.",
+        ),
+    ),
+    (
+        59.4,
+        Some(
+            "test tekst linje opdigtet eksempel i.",
+        ),
+    ),
+    (
+        1000.0,
+        None,
+    ),
+]

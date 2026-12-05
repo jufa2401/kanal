@@ -1,0 +1,52 @@
+---
+source: core/tests/snapshots.rs
+expression: "(&m.variants, m.audio.iter().collect::<BTreeMap<_, _>>())"
+---
+(
+    [
+        VodVariant {
+            url: "https://cdn-19.example.invalid/all/clear/none/a1/0000000000000000000000a1/00000000001/stream_fmp4/Testserie_TEST-0001_FullHD_16x9_VideoMain_video_500.m3u8",
+            bandwidth: 703420,
+            height: 360,
+            frame_rate: 25,
+            codecs: "avc1.42C01E,mp4a.40.2",
+            audio: "audio_low",
+        },
+        VodVariant {
+            url: "https://cdn-19.example.invalid/all/clear/none/a1/0000000000000000000000a1/00000000001/stream_fmp4/Testserie_TEST-0001_FullHD_16x9_VideoMain_video_1100.m3u8",
+            bandwidth: 1385865,
+            height: 480,
+            frame_rate: 25,
+            codecs: "avc1.64001F,mp4a.40.2",
+            audio: "audio_low",
+        },
+        VodVariant {
+            url: "https://cdn-19.example.invalid/all/clear/none/a1/0000000000000000000000a1/00000000001/stream_fmp4/Testserie_TEST-0001_FullHD_16x9_VideoMain_video_2000.m3u8",
+            bandwidth: 2488005,
+            height: 540,
+            frame_rate: 25,
+            codecs: "avc1.640028,mp4a.40.2",
+            audio: "audio_medium",
+        },
+        VodVariant {
+            url: "https://cdn-19.example.invalid/all/clear/none/a1/0000000000000000000000a1/00000000001/stream_fmp4/Testserie_TEST-0001_FullHD_16x9_VideoMain_video_3500.m3u8",
+            bandwidth: 4179228,
+            height: 720,
+            frame_rate: 25,
+            codecs: "avc1.640029,mp4a.40.2",
+            audio: "audio_medium",
+        },
+        VodVariant {
+            url: "https://cdn-19.example.invalid/all/clear/none/a1/0000000000000000000000a1/00000000001/stream_fmp4/Testserie_TEST-0001_FullHD_16x9_VideoMain_video_5500.m3u8",
+            bandwidth: 6481020,
+            height: 1080,
+            frame_rate: 25,
+            codecs: "avc1.640029,mp4a.40.2",
+            audio: "audio_medium",
+        },
+    ],
+    {
+        "audio_low": "https://cdn-19.example.invalid/all/clear/none/a1/0000000000000000000000a1/00000000001/stream_fmp4/Testserie_TEST-0001_FullHD_16x9_VideoMain_audio_128kbps.m3u8",
+        "audio_medium": "https://cdn-19.example.invalid/all/clear/none/a1/0000000000000000000000a1/00000000001/stream_fmp4/Testserie_TEST-0001_FullHD_16x9_VideoMain_audio_192kbps.m3u8",
+    },
+)

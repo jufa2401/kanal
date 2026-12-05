@@ -1,0 +1,78 @@
+---
+source: core/tests/snapshots.rs
+expression: "(&m.variants, audio, picks)"
+---
+(
+    [
+        VodVariant {
+            url: "https://cdn-20.example.invalid/dk/encrypted/none/b2/0000000000000000000000b2/00000000002/stream_fmp4/Testfilm_TEST-0002_FullHD_16x9_VideoMain_video_500.m3u8?aka_me_session_id=TOKEN&aka_media_format_type=hls",
+            bandwidth: 717986,
+            height: 360,
+            frame_rate: 25,
+            codecs: "avc1.42C01E,mp4a.40.2",
+            audio: "audio_low",
+        },
+        VodVariant {
+            url: "https://cdn-20.example.invalid/dk/encrypted/none/b2/0000000000000000000000b2/00000000002/stream_fmp4/Testfilm_TEST-0002_FullHD_16x9_VideoMain_video_1100.m3u8?aka_me_session_id=TOKEN&aka_media_format_type=hls",
+            bandwidth: 1401147,
+            height: 480,
+            frame_rate: 25,
+            codecs: "avc1.64001F,mp4a.40.2",
+            audio: "audio_low",
+        },
+        VodVariant {
+            url: "https://cdn-20.example.invalid/dk/encrypted/none/b2/0000000000000000000000b2/00000000002/stream_fmp4/Testfilm_TEST-0002_FullHD_16x9_VideoMain_video_2000.m3u8?aka_me_session_id=TOKEN&aka_media_format_type=hls",
+            bandwidth: 2505449,
+            height: 540,
+            frame_rate: 25,
+            codecs: "avc1.640028,mp4a.40.2",
+            audio: "audio_medium",
+        },
+        VodVariant {
+            url: "https://cdn-20.example.invalid/dk/encrypted/none/b2/0000000000000000000000b2/00000000002/stream_fmp4/Testfilm_TEST-0002_FullHD_16x9_VideoMain_video_3500.m3u8?aka_me_session_id=TOKEN&aka_media_format_type=hls",
+            bandwidth: 4203338,
+            height: 720,
+            frame_rate: 25,
+            codecs: "avc1.640029,mp4a.40.2",
+            audio: "audio_medium",
+        },
+        VodVariant {
+            url: "https://cdn-20.example.invalid/dk/encrypted/none/b2/0000000000000000000000b2/00000000002/stream_fmp4/Testfilm_TEST-0002_FullHD_16x9_VideoMain_video_5500.m3u8?aka_me_session_id=TOKEN&aka_media_format_type=hls",
+            bandwidth: 6507680,
+            height: 1080,
+            frame_rate: 25,
+            codecs: "avc1.640029,mp4a.40.2",
+            audio: "audio_medium",
+        },
+    ],
+    {
+        "audio_low": "https://cdn-20.example.invalid/dk/encrypted/none/b2/0000000000000000000000b2/00000000002/stream_fmp4/Testfilm_TEST-0002_FullHD_16x9_VideoMain_audio_128kbps.m3u8?aka_me_session_id=TOKEN&aka_media_format_type=hls",
+        "audio_medium": "https://cdn-20.example.invalid/dk/encrypted/none/b2/0000000000000000000000b2/00000000002/stream_fmp4/Testfilm_TEST-0002_FullHD_16x9_VideoMain_audio_192kbps.m3u8?aka_me_session_id=TOKEN&aka_media_format_type=hls",
+    },
+    [
+        (
+            360,
+            Some(
+                360,
+            ),
+        ),
+        (
+            720,
+            Some(
+                720,
+            ),
+        ),
+        (
+            1080,
+            Some(
+                1080,
+            ),
+        ),
+        (
+            2160,
+            Some(
+                1080,
+            ),
+        ),
+    ],
+)

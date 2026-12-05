@@ -1,0 +1,56 @@
+[package]
+name = "kanal-core"
+version = "0.8.0"
+edition = "2024"
+license = "GPL-3.0-only"
+authors = ["jufa2401"]
+repository = "https://github.com/jufa2401/kanal"
+description = "The platform-independent core of Kanal: DR's API, the models behind the screens, HLS proxy, store (shared by the webOS TV app and the desktop app)"
+
+[lib]
+name = "kanal_core"
+
+[features]
+default = ["hlsproxy", "thumbs"]
+# Public test helpers (`api::schedules::tests`, `api::store::testutil`) for a host crate's own tests
+test-util = []
+# The local decrypting HLS proxy (the TV's media server cannot decrypt DR's AES-128 fMP4). A desktop player that
+# decrypts AES-128 itself (AVPlayer, hlsdemux2) builds without it: `default-features = false`.
+hlsproxy = ["dep:tiny_http", "dep:aes", "dep:cbc"]
+# The scrub preview (`thumbs`): keyframes of the title's HLS I-frame playlist, AES-128 titles decrypted, decoded by
+# the H.264 decoder the build picks (`h264`; at most one of the two below, docs/h264-variants.md). Without one the
+# preview is off and the scrub card shows the time only, as for a title without I-frame playlists.
+thumbs = ["dep:aes", "dep:cbc"]
+# OpenH264 compiled from source into the binary (C++, openh264-sys2 `source`, the decoder only). Personal builds:
+# Cisco's patent licence covers only Cisco's own binaries, so a build with this is not for handing out.
+h264-source = ["thumbs", "dep:openh264-sys2", "openh264-sys2/source"]
+# Cisco's prebuilt OpenH264 library, downloaded from Cisco by the app when the user switches it on, checked against a
+# pinned sha256 and loaded at run time (`h264::cisco`); nothing of OpenH264 is compiled in. Desktop distribution builds.
+h264-cisco = ["thumbs", "dep:openh264-sys2", "openh264-sys2/libloading", "dep:sha2", "dep:bzip2"]
+# The desktop app's "Safe Storage" (`api::safe_storage`): the login sealed with AES-256-GCM in store.json under a
+# random key kept in the OS keychain. The TV app builds without it (its login stays in the 0600 file).
+safe-storage = ["dep:aes-gcm", "dep:getrandom"]
+
+[dependencies]
+ureq = { version = "3", default-features = false, features = ["rustls", "gzip"] }
+serde_json = "1"
+qrcodegen = "1.8"
+serde = { version = "1", features = ["derive"] }
+aes = { version = "0.8", optional = true }
+cbc = { version = "0.1", features = ["alloc"], optional = true }
+jiff = { version = "1.1.0", default-features = false, features = ["std", "static"] }
+m3u8-rs = "6.0.1"
+tiny_http = { version = "0.12.0", optional = true }
+percent-encoding = "2.3.2"
+url = "2.5.9"
+aes-gcm = { version = "0.11.1", optional = true }
+getrandom = { version = "0.4.3", optional = true }
+# Its features come from h264-source / h264-cisco
+openh264-sys2 = { version = "0.9.10", default-features = false, optional = true }
+sha2 = { version = "0.10", optional = true }
+# Cisco's library comes bzip2-compressed; the default backend is libbz2-rs-sys (pure Rust)
+bzip2 = { version = "0.6.1", optional = true }
+
+[dev-dependencies]
+insta = "1.49.0"
+proptest = "1.12.0"

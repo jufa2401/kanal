@@ -1,0 +1,224 @@
+# Video in the desktop app
+
+GPUI has no video element. **Decision (2026-12-04): each OS plays video with its own player**, behind one
+Rust trait (`src/player/mod.rs`, `trait Player`: load / play / pause / seek / position / duration / state /
+poll_events / set_video_rect / stats / stop). The mpv options (libmpv render API into a GPUI image, or an
+mpv-owned window) were dropped before they were prototyped, so there are no numbers for them here.
+
+| OS | Player | Where the frames go |
+|---|---|---|
+| macOS | AVFoundation: `AVPlayer` + `AVPlayerLayer` (objc2-av-foundation 0.3.2) — `src/player/avf.rs` | an `NSView` hosting the `AVPlayerLayer`, added to the window's `contentView` **below** GPUI's view |
+| Linux (Wayland) | GStreamer `playbin3` (hlsdemux2) + `waylandsink` (gstreamer-rs 0.25) — `src/player/gst.rs` | a `wl_subsurface` "holder" **below** GPUI's `wl_surface`; waylandsink draws in a subsurface of the holder |
+
+The scrub preview's keyframes are the one place where the app decodes video itself: DR's I-frame playlist entries are decoded
+by OpenH264 in `kanal-core` (`thumbs`, software, on a worker), the same on both OSes, while all playback stays with the
+OS player (`native/docs/scrubbing.md`).
+
+## The overlay: video under a transparent GPUI window
+
+GPUI opens the window with `WindowBackgroundAppearance::Transparent`: its Metal/Vulkan surface has alpha, and the
+app paints nothing where the video should show. The player view sits **under** GPUI's surface, so everything GPUI
+draws (OSD, subtitles, menus, focus rings) composites on top. No frame passes through the app: the decoder hands
+frames to the compositor (CoreAnimation, or the Wayland compositor) directly.
+
+- macOS: GPUI's `GPUIView` is a subview of the window's `contentView` (gpui-pre-macos `window.rs`; GPUI puts its
+  own blur view under it the same way). `AvPlayer::new` adds a black, layer-hosting `NSView` over the whole window
+  with `addSubview:positioned:NSWindowBelow relativeTo:nil`; the `AVPlayerLayer` is a sublayer of it, and
+  `set_video_rect` moves that layer (in a `CATransaction` without animation): the whole window in the players, the
+  preview box on the Live screen. Where GPUI paints nothing outside the video, the window is black, not see-through.
+- On demand starts at the resume position: `Player::load_at(url, start)`; AVPlayer waits for the item to be
+  `ReadyToPlay`, seeks, then plays (no frame from 0 first).
+- Seeks are exact where the user asked for a time: `Player::seek(s, Seek::Exact)` is
+  `seekToTime:toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero` (GStreamer: `ACCURATE`) for the resume
+  position, a click or drag on the bar (on release), the skip buttons, Start forfra and a scrub's target (0.8.0: the
+  arrow presses only move a target while the picture holds, `native/docs/scrubbing.md`; one exact seek when they rest).
+  `Seek::Fast` (plain `seekToTime:`, the keyframe before; GStreamer `KEY_UNIT`) is no longer used by the keys. Before,
+  a resume at 1:47 started at 1:42; measured on an M1 Mac mini (626929): resume 108 s → playing at 108.05 s, clicks on the
+  bar 533.17 s → 533.2 s and 1000.85 s → 1000.8 s (paused, `--stats`).
+- Wayland: `waylandsink` embeds by creating a subsurface of the surface it is given, and Wayland stacks a new
+  subsurface *above* its parent, which would cover the UI. So the app creates its own subsurface first, on
+  GPUI's `wl_display` (wayland-backend `client_system`, `Backend::from_foreign_display`): it calls `place_below`
+  on GPUI's surface, attaches a black XRGB buffer the size of the video area (which maps it and gives the
+  letterbox colour), and sets an empty input region so clicks reach GPUI. waylandsink gets that holder as its window
+  handle, plus a `GstWaylandDisplayHandleContextType` context holding GPUI's `wl_display`. The whole video
+  subtree then composites under the UI.
+- The app opens its window with `cx.open_window`, not `gpui_kit::open_window`, because gpui-component's `Root`
+  lets plugins style the root, which could paint over the video hole.
+
+## Measurements: macOS, Mac mini M1 (8 GB), macOS 27.2.1
+
+Setup: release build, DR1 live (`customFields.hlsURL` of list 155156,
+`drlivedr1hls.akamaized.net/.../master.m3u8`, TS segments, H.264 High@4.2 1920x1080 at 50 fps, 8.6 Mbit/s top
+variant). Display: 1920x1080 at 60 Hz. CPU is `top -l 31 -s 2` (60 s, first sample dropped), averaged per
+process, in % of **one** core (the M1 has 8, so 100 % = 1/8 of the machine). The run starts 25 s after launch.
+Dropped frames and stalls come from `AVPlayerItem.accessLog` (summed over all events); the app prints them
+every 5 s with `--stats`.
+
+| Run | Variant played | kanal | VTDecoderXPCService | coreaudiod | WindowServer | Dropped frames | Stalls |
+|---|---|---|---|---|---|---|---|
+| Idle desktop, app not running | – | – | – | 0.0 | 0.3 | – | – |
+| DR1, 1280x720 window | 1280x720p50, 6.1 Mbit/s (AVPlayer caps the variant to the layer size) | 5.9 (max 12.8) | 4.4 | 6.1 | 32.0 | 17, all at start (variant switch) | 0 |
+| **DR1, 1920x1080 window** | **1920x1080p50, 8.6 Mbit/s** | **6.5 (max 12.0)** | **5.5** | **6.3** | **38.8 (max 42.6)** | **31 in the first 10 s, then 0 over 90 s** | **0** |
+| Same, experiment: video view *above* GPUI (no overlay) | 1920x1080p50 | 6.8 | 5.4 | 6.2 | 38.8 | 5 at start | 0 |
+
+- **1080p50 total: about 57 % of one core (≈ 7 % of the machine)**, nearly all of it in system processes:
+  WindowServer compositing a 50 fps 1080p layer in a window, coreaudiod, and the VideoToolbox decoder service.
+  The app itself uses 6.5 %, mostly GPUI redrawing the OSD stats line. RSS is 131 MB.
+- **The overlay is free:** with the video above GPUI's view (OSD hidden, screenshot
+  `screenshots-local/macos-experiment-video-above-ui.jpg`), WindowServer was the same 38.8 %. So a transparent GPUI
+  layer over the video adds no measurable compositing cost.
+- Startup: the player reported Playing 1.5 s after launch (catalog fetch included). AVPlayer starts on a lower
+  variant and switches to 1080p50 within about 8 s. The 17 to 31 dropped frames all happen around that switch.
+- **A/V sync was not instrumented.** AVPlayer clocks video to audio itself; nothing looked off. On a 60 Hz display,
+  50 fps content has inherent 5:6 cadence judder: the app now switches the display to 50/100 Hz in full screen when
+  it can (below, "Display refresh rate").
+- **AES-128 on demand works natively.** Title 626929's `/dk/encrypted/` fMP4 master (separate audio
+  renditions, `EXT-X-KEY:METHOD=AES-128`, byte-range `EXT-X-MAP`) played straight from DR's address, with no
+  proxy: 1920x1080 after 5 s, 0 dropped frames over 41 s (`screenshots-local/macos-encrypted-vod.jpg`). The TV's
+  decrypting proxy (`native/src/hlsproxy.rs`) is **not needed on macOS**.
+
+Reproduce: `target/release/kanal --play DR1 --stats --quit-after 100 --size 1920x1080`,
+and in another shell `top -l 31 -s 2 -stats pid,command,cpu -o cpu`.
+
+### On demand in the full app (step 2, kanal-core)
+
+Same machine and method, 2026-12-04: the full app on kanal-core, title 626929 ("The Other Bennet Sister" episode
+1, `/dk/encrypted/` fMP4 AES-128, 1080p25) played from DR's address by
+`target/release/kanal --play-path /episode/the-other-bennet-sister_626929 --size 1920x1080 --stats --quit-after 100`,
+`top` from 25 s after launch for 60 s (30 samples), subtitles (DR's WebVTT) on, the bar hidden.
+
+| Process | CPU avg (% of one core) | max |
+|---|---|---|
+| kanal | 5.2 | 11.2 |
+| VTDecoderXPCService | 2.8 | 3.4 |
+| coreaudiod | 5.5 | 5.7 |
+| WindowServer | 21.9 | 24.0 |
+
+AVPlayer played the 1920x1080 variant (6.5 Mbit/s), 0 dropped frames, 0 stalls; kanal RSS 125 MB. The app
+redraws only when what shows changes (the subtitle text, the second of the clock): a tick every 100 ms reads the
+position, a frame is drawn about once a second. Screenshots (local only, not in the repository): `screenshots-local/desktop-vod-*.jpg`.
+
+### Full screen: WindowServer CPU (round 4)
+
+Same machine and method (60 s of `top -l 31 -s 2` from 25 s after launch, first sample dropped, % of one core),
+2026-12-04, display BetterDisplay's virtual "TV4K" at 1920x1080 60 Hz. "Full screen" is macOS's native full-screen
+space (`--fullscreen`, the window's green button / ⌃⌘F), the bar hidden. Live = DR1 1920x1080p50 8.6 Mbit/s;
+on demand = 626929 1920x1080p25 6.5 Mbit/s with DR's subtitles. Runs another agent's app overlapped (a second GPUI
+window on the same screen) were thrown away and run again; every kept run shows a frame rate in every `--stats`
+line (the video was on screen). Each run: `kanal … --fullscreen --stats --quit-after 100 --size 1920x1080`,
+the mouse left still in the middle of the screen.
+
+| Run | kanal | VTDecoderXPCService | coreaudiod | **WindowServer** (avg, max) |
+|---|---|---|---|---|
+| Live, 1920x1080 window | 5.7 | 4.0 | 5.9 | **38.9** (41.1) |
+| Live, full screen (3 runs) | 6.6 / 5.8 / 6.1 | 4.9 / 4.8 / 5.2 | 6.0 / 5.8 / 5.9 | **19.4 / 18.5 / 18.8** (max 22.7) |
+| Live, full screen, GPUI layer hidden (3 runs) | 6.4 / 6.3 / 6.1 | 5.0 / 5.1 / 4.9 | 5.8 | **18.4 / 18.5 / 18.5** (max 20.2) |
+| Live, full screen, GPUI layer hidden + window opaque | 6.4 | 5.3 | 5.8 | **18.7** (20.5) |
+| Live, full screen, video view moved above GPUI's | 6.4 | 5.3 | 5.8 | **18.6** (20.0) |
+| On demand, 1920x1080 window | 5.1 | 2.7 | 5.4 | **21.5** (23.6) |
+| On demand, full screen (3 runs) | 5.1 / 4.4 / 5.0 | 2.6 / 2.1 / 2.7 | 5.2 / 4.5 / 5.3 | **10.5 / 7.6 / 10.5** (max 11.5) |
+| On demand, full screen, GPUI layer hidden (3 runs) | 5.4 / 5.1 / 4.9 | 2.7 / 2.7 / 2.5 | 5.1 / 5.3 / 5.1 | **10.4 / 10.6 / 9.9** (max 11.7) |
+
+- **Native full screen alone halves WindowServer**: live 38.9 → 18.9 % (mean of 3), on demand 21.5 → 9.5 %. That
+  needs nothing from the app beyond being in a full-screen space (no desktop, wallpaper or other windows to
+  composite). Full screen live 1080p50 now costs about 36 % of one core in total (app 6, decoder 5, audio 6,
+  WindowServer 19), against 57 % in a window.
+- **Hiding GPUI's layer while the bar is gone gave nothing measurable**, so it was **not kept**. The experiment
+  (`KANAL_VIDEO_ONLY`, removed again) did one of three things whenever the player was in full screen with nothing
+  drawn over the picture (bar gone, no subtitle line, no toast): `setHidden:YES` on GPUIView's `CAMetalLayer` (the
+  view stays, so it keeps the keys and the mouse moves that bring the bar back); that plus the window made opaque
+  and black; or the video's view moved above GPUI's. Live: 18.9 % (off, mean of 3) vs 18.5 % (layer hidden, mean
+  of 3), 18.7 % (opaque), 18.6 % (above), all inside the off runs' own spread (18.5–19.4). On demand: 9.5 % (off)
+  vs 10.3 % (hidden). The gap to "zero" that a direct-to-display (independent flip) path would give did not open.
+- Why not, as far as can be told from here: WindowServer only scans a layer out directly when it can put it on a
+  hardware display plane. The test Mac mini's only "display" is a BetterDisplay **virtual** screen (`CGVirtualDisplay`, used
+  for Sunshine streaming), whose frames WindowServer renders into a buffer anyway; and macOS put a persistent
+  notification banner ("Steam is running in the background") over the full-screen space in every run, which also
+  forces compositing. Both are worth a re-run on a real HDMI/DisplayPort display before ruling the idea out for
+  good; the experiment was about 40 lines in `avf.rs` and was not committed.
+
+### Picture in picture (round 4)
+
+`AVPictureInPictureController` (AVKit, `objc2-av-kit` 0.3) on the same `AVPlayerLayer`: Vindue › Billede i billede,
+or P in a player, live and on demand (the menu also works for the Live list's preview box; not tried). The controller is created
+with the player: AVKit only allows PiP once the layer has shown frames (`isPictureInPicturePossible`), so a request
+waits up to 5 s for that, then says "Billede i billede kan ikke starte lige nu". While PiP plays, the window shows
+macOS's own "This video is playing in picture in picture" placeholder, the app's state stays `Playing` (the layer is
+not "ready for display" in PiP, which the state check allows for), and the window can be minimised (⌘M) or hidden
+(⌘H). The delegate's `restoreUserInterfaceForPictureInPictureStop` unhides the app, deminiaturises the window and
+brings it forward before the video comes back, so PiP's "back to the app" button returns to the player.
+
+Checked on an M1 Mac mini (`docs/screenshots-local/macos-pip-live.jpg`): live DR1 with `--pip` (PiP 0.6 s after Playing),
+P twice (on, back), on demand 626929 through the Vindue menu (CGEvent clicks), then Vindue › Minimer (the window left
+the screen, playback went on in PiP: `--stats` position advancing), then PiP's back button (top right of the PiP
+window, shown after a click in it): log `Pip(Restored)` then `Pip(Stopped)` and the window back on screen at its
+place. The same from the menu while minimised (`stopPictureInPicture` also goes through the restore handler): the
+window came back with the video and DR's subtitles in it. In PiP AVPlayer picks a variant for the small window (768x432 for DR1). There is no PiP button in
+macOS's Now Playing panel: `MPRemoteCommandCenter` has no PiP command, and the panel shows none for any app.
+
+### Display refresh rate (round 4)
+
+Indstillinger › Tilpas skærmens Hz (Til by default; `desktop.matchRefreshRate` in the store, a desktop-only row:
+core's settings and the TV are unchanged). In native full screen, with a video playing, `src/display` switches the
+window's display (GPUI's display id is the `CGDirectDisplayID`) to the lowest mode of at least 48 Hz with the same
+size in points and pixels whose rate is a whole multiple of the video's: 50 Hz (else 100 Hz) for DR's 25 and 50 fps.
+`AVDisplayCriteria`/`AVDisplayManager` exist only on tvOS and visionOS, so this uses CoreGraphics:
+`CGDisplayCopyAllDisplayModes`, then `CGBeginDisplayConfiguration` / `CGConfigureDisplayWithDisplayMode` /
+`CGCompleteDisplayConfiguration(kCGConfigureForAppOnly)`, which macOS undoes by itself when the app quits or
+crashes. Leaving full screen, leaving the player, PiP or switching the setting off puts the old mode back at once.
+
+The rate comes from AVPlayer's measured `currentVideoFrameRate`, which wanders (23–28 for 25 fps on demand, 49–52
+for DR1, lower while playback starts): the median of 20 samples, snapped to 23.976/24/25/29.97/30/50/59.94, and
+only once that has held for 10 more samples (without that, 626929's first window snapped to 23.976).
+
+On the test Mac mini it cannot switch: every mode the virtual display lists is 60 Hz. The app logs, once per run,
+`display 4: 50.00 fps video at 60 Hz: no mode at this size fits (rates at 1920x1080: 60)` for DR1 and the same at
+25.00 fps for 626929. **The switch and the restore are therefore untested on hardware**; the mode choice is covered
+by tests (`display::tests`: 50 Hz before 100 Hz, never 25 Hz, same size only, HiDPI stays HiDPI, 60 Hz kept for
+59.94 fps, the snapped median). On a display with a 50 Hz mode at the current size, expect a 1–2 s blank while it
+switches, as with any mode change.
+
+## Linux (Wayland)
+
+**Runs on a Linux PC** (2026-12-05: CachyOS, GNOME Shell 51.2 Wayland, NVIDIA 580xx, GStreamer 1.28.9, Arch
+rust 1.100.1), built natively with `cargo build --release --locked` (~3 min on 12 cores,
+`CARGO_TARGET_DIR=/mnt/games/.cargo-target/kanal`), Wayland only (`x11rb` not in the graph, no libX11/libxcb
+in `ldd`). Measured in his GNOME session over SSH (`WAYLAND_DISPLAY=wayland-0`), 10 `top` samples × 2 s from 15 s
+after launch, % of one core:
+
+| Run | Video | kanal | gnome-shell | NVDEC | Dropped |
+|---|---|---|---|---|---|
+| DR1, 1280x720 window | 1920x1080p50, `nvh264dec` | 4.5 (max 5.5) | 4.0 | 7.6–8 % | 0 |
+| DR1, full screen 2560x1440 | 1920x1080p50, `nvh264dec` | 4.3 (max 5.0) | 4.0 | 7.6 % | 0 |
+| 626929 (AES-128 fMP4) | 1920x1080p25, `nvh264dec` | ~3 | | 4–5 % | 0 |
+
+RSS is ~450 MB (macOS: ~130 MB; the NVIDIA Vulkan driver's mappings are most of the difference).
+
+- Decoders: `playbin3` autoplugs by rank. Unless `KANAL_HWDEC=0`, `GstPlayer::new` raises the rank of the hardware
+  decoders that are present (`nvh264dec`… NVDEC, `vah264dec`… VA-API); `avdec_h264` (software) is the fallback.
+  On the PC `nvh264dec` is picked (the `--stats` line says `decoder=nvh264dec`). There is no VA-API there
+  (no nvidia-vaapi-driver), so no `vah264dec`.
+- Frames reach waylandsink as system-memory NV12 (NVDEC's output downloaded) and go to the compositor as shm:
+  waylandsink first tries udmabuf → linux-dmabuf and GNOME/NVIDIA refuses it (`can't create linux-dmabuf buffer`,
+  a dozen times at start, harmless). The copy is in the 4.5 % above; zero copy would need dmabuf from the decoder.
+- **AES-128 on demand goes through core's decrypting proxy (`hlsproxy`), as on the TV.** hlsdemux2 1.28.9
+  decrypts DR's *clear* init section (the `EXT-X-MAP` comes before the `EXT-X-KEY`, so by the spec it is clear)
+  with the segment key, rejects it ("Invalid PKCS7 padding") and stalls at Loading forever
+  (`gst-launch-1.0 playbin3 uri=<626929 master>` shows it without the app). `player::aes128_url` hands GStreamer
+  `http://127.0.0.1:PORT/p.m3u8?u=<master>` on Linux; AVPlayer keeps DR's address.
+- playbin3 runs without its `text` flag: the app draws DR's WebVTT itself, and with it playbin3 burnt the HLS
+  subtitle rendition into the picture as well (`subtitleoverlay`).
+- waylandsink needs its render rectangle before the first frame ("Window has no size set", the pipeline fails):
+  the sink gets the window's size until the screen gives the video rect (a `--play-path` title loads before it).
+- The holder subsurface (below GPUI's surface, black) covers the whole window, like macOS's black view; the
+  video is placed in it with the sink's render rectangle (the Live box: waylandsink's surface at
+  `set_position(712, 80)` in a 1280x720 window). Check the stacking with `WAYLAND_DEBUG=1`: the holder's
+  `wl_subsurface.place_below(<GPUI's surface>)`, waylandsink's subsurfaces parented to the holder.
+- Scrub previews (core `thumbs`, OpenH264): `cargo test --release --test thumbs_live -- --ignored encrypted` with
+  626929's master passed on the PC (index 178 keyframes in 80 ms, fetch+decrypt+decode 16–24 ms per keyframe).
+- Headless tests have no audio server: set `KANAL_AUDIO_SINK="fakesink sync=true"`, which keeps the clock.
+- Stats come from waylandsink's `stats` property (`rendered`, `dropped`), the decoder from the pipeline's
+  `Decoder/Video` element.
+- Keys into the window over SSH: `ydotoold` (the user must be in the `input` group) + `ydotool key 106:1 106:0`, only while
+  `WAYLAND_DEBUG` shows the app's `wl_keyboard.enter` last (else they land in another app). GNOME refuses
+  D-Bus screenshots, so what the picture looks like needs a person's eyes.

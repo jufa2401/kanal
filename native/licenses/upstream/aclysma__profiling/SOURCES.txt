@@ -1,0 +1,3 @@
+Fetched by scripts/licenses.ts fetch-missing for profiling 1.0.18:
+LICENSE-MIT  https://raw.githubusercontent.com/aclysma/profiling/HEAD/LICENSE-MIT
+LICENSE-APACHE  https://raw.githubusercontent.com/aclysma/profiling/HEAD/LICENSE-APACHE

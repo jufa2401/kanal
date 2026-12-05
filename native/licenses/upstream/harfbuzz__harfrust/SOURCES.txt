@@ -1,0 +1,2 @@
+Fetched by scripts/licenses.ts fetch-missing for harfrust 0.5.2:
+LICENSE  https://raw.githubusercontent.com/harfbuzz/harfrust/HEAD/LICENSE

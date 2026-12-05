@@ -1,0 +1,2 @@
+Fetched by scripts/licenses.ts fetch-missing for gpui-kit 0.12.0:
+LICENSE-APACHE  https://raw.githubusercontent.com/longbridge/gpui-kit/HEAD/LICENSE-APACHE

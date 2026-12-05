@@ -1,0 +1,8 @@
+---
+source: core/tests/snapshots.rs
+expression: "(playback::playlist_encryption(&fixture(\"media_encrypted.m3u8\")),\nplayback::playlist_encryption(&fixture(\"master_clear.m3u8\")))"
+---
+(
+    Aes128,
+    None,
+)

@@ -1,0 +1,45 @@
+---
+source: core/tests/snapshots.rs
+expression: "(&p, playback::streams(&p.standard, false))"
+---
+(
+    Playback {
+        standard: Version {
+            hls: "https://cdn-19.example.invalid/all/clear/none/a1/0000000000000000000000a1/00000000001/stream_fmp4/master_manifest.m3u8",
+            mp4: "",
+            ts: "",
+            hls_encrypted: false,
+        },
+        spoken: Version {
+            hls: "",
+            mp4: "",
+            ts: "",
+            hls_encrypted: false,
+        },
+        described: Version {
+            hls: "",
+            mp4: "",
+            ts: "",
+            hls_encrypted: false,
+        },
+        signed: Version {
+            hls: "",
+            mp4: "",
+            ts: "",
+            hls_encrypted: false,
+        },
+        subtitles: [
+            Subtitle {
+                kind: All,
+                url: "https://cdn-19.example.invalid/all/clear/none/a1/0000000000000000000000a1/00000000001/subtitles/HardOfHearing-Testserie_TEST-0001_FullHD_16x9_VideoMain.vtt",
+            },
+        ],
+    },
+    [
+        Stream {
+            url: "https://cdn-19.example.invalid/all/clear/none/a1/0000000000000000000000a1/00000000001/stream_fmp4/master_manifest.m3u8",
+            kind: Hls,
+            encrypted: false,
+        },
+    ],
+)

@@ -1,0 +1,30 @@
+---
+source: core/tests/snapshots.rs
+expression: "catalog::parse_next(&fixture(\"next.json\"))"
+---
+Some(
+    Item {
+        id: "900002",
+        kind: "episode",
+        title: "Testserie 1: Testafsnit 2",
+        subtitle: "Testafsnit 2",
+        description: "test tekst linje opdigtet eksempel fiktiv test tekst linje opdigtet eksempel fiktiv test tekst linje opdigtet eksempel fiktiv test tekst linje opdigtet eksempel fiktiv test tekst linje opdigtet eksempel fiktiv test tekst linje opdigtet eksempel fiktiv det",
+        path: "/episode/testtitel-2_900002",
+        watch_path: "/se/testtitel-2_900002",
+        duration: 1685,
+        episode_number: 18,
+        season_number: 0,
+        year: 2026,
+        images: Images {
+            tile: "https://images.example.invalid/api/ResizeImage/$value?Format='png'&Quality=85&EntityType='Item'&EntityId='900002'&Width=3000&Height=1688&ImageId='90000018'",
+            poster: "https://images.example.invalid/api/ResizeImage/$value?Format='png'&Quality=85&EntityType='Item'&EntityId='900002'&Width=1440&Height=2160&ImageId='90000017'",
+            wallpaper: "https://images.example.invalid/api/ResizeImage/$value?Format='png'&Quality=85&EntityType='Item'&EntityId='900002'&Width=3000&Height=1688&ImageId='90000016'",
+        },
+        list: None,
+        progress: 0.0,
+        seen: false,
+        badge: "",
+        show_id: "9001",
+        event: None,
+    },
+)

@@ -1,0 +1,3 @@
+mac 0.1.1 (Jonathan Reem, https://github.com/reem/rust-mac) declares "MIT/Apache-2.0" in its Cargo.toml and README ("like
+rust itself"), but neither its package nor its repository contains licence text or a copyright line. It is used under
+the Apache License, Version 2.0 (both texts are in part 3) or the MIT licence, as its authors allow.

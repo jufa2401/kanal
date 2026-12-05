@@ -1,0 +1,45 @@
+---
+source: core/tests/snapshots.rs
+expression: "(&p, playback::streams(&p.standard, false))"
+---
+(
+    Playback {
+        standard: Version {
+            hls: "https://cdn-20.example.invalid/dk/encrypted/none/b2/0000000000000000000000b2/00000000002/stream_fmp4/master_manifest.m3u8",
+            mp4: "",
+            ts: "",
+            hls_encrypted: true,
+        },
+        spoken: Version {
+            hls: "https://cdn-20.example.invalid/dk/encrypted/none/b2/0000000000000000000000b2/00000000002/stream_fmp4/SpokenSubtitles_master_manifest.m3u8",
+            mp4: "",
+            ts: "",
+            hls_encrypted: true,
+        },
+        described: Version {
+            hls: "",
+            mp4: "",
+            ts: "",
+            hls_encrypted: false,
+        },
+        signed: Version {
+            hls: "",
+            mp4: "",
+            ts: "",
+            hls_encrypted: false,
+        },
+        subtitles: [
+            Subtitle {
+                kind: Foreign,
+                url: "https://cdn-20.example.invalid/all/clear/none/b2/0000000000000000000000b2/00000000002/subtitles/Foreign-Testfilm_TEST-0002_FullHD_16x9_VideoMain.vtt",
+            },
+        ],
+    },
+    [
+        Stream {
+            url: "https://cdn-20.example.invalid/dk/encrypted/none/b2/0000000000000000000000b2/00000000002/stream_fmp4/master_manifest.m3u8",
+            kind: Hls,
+            encrypted: true,
+        },
+    ],
+)

@@ -1,0 +1,4 @@
+Fetched by scripts/licenses.ts fetch-missing for zune-inflate 0.2.54:
+LICENSE-MIT  https://raw.githubusercontent.com/etemesi254/zune-image/HEAD/LICENSE-MIT
+LICENSE-APACHE  https://raw.githubusercontent.com/etemesi254/zune-image/HEAD/LICENSE-APACHE
+LICENSE-ZLIB  https://raw.githubusercontent.com/etemesi254/zune-image/HEAD/LICENSE-ZLIB

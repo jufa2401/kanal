@@ -1,0 +1,353 @@
+//! Linux (Wayland): GStreamer playbin3 (hlsdemux2, hardware decoders preferred) drawing with waylandsink into a
+//! subsurface tree that sits *below* GPUI's window surface, on GPUI's own wl_display.
+//!
+//! waylandsink embeds by creating a subsurface of the surface it is given, and Wayland stacks a new subsurface
+//! above its parent, which would cover GPUI's OSD. So the app makes its own "holder" subsurface (a black buffer
+//! the size of the window, as macOS's black view) placed below GPUI's surface and gives *that* to waylandsink,
+//! with the video area as the sink's render rectangle: the whole video subtree then composites under the UI,
+//! GPUI's transparent pixels show it, and what GPUI leaves unpainted elsewhere is black, not the desktop. Frames go decoder -> compositor
+//! (dmabuf or shm) with no copy through the app.
+//!
+//! Run on a Linux PC (CachyOS, GNOME 51 Wayland, NVIDIA 580, GStreamer 1.28.9): DR1 1080p50 and AES-128 on demand
+//! (through core's proxy: `super::aes128_url`) play with nvh264dec, 0 dropped frames (docs/video.md "Linux").
+
+use std::ffi::c_void;
+use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd};
+
+use gstreamer as gst;
+use gstreamer::glib;
+use gstreamer::prelude::*;
+use gstreamer_video::prelude::*;
+use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
+use wayland_backend::client::{Backend, ObjectId};
+use wayland_client::globals::{GlobalListContents, registry_queue_init};
+use wayland_client::protocol::{
+    wl_buffer::WlBuffer, wl_compositor::WlCompositor, wl_region::WlRegion, wl_registry::WlRegistry, wl_shm,
+    wl_shm::WlShm, wl_shm_pool::WlShmPool, wl_subcompositor::WlSubcompositor, wl_subsurface::WlSubsurface,
+    wl_surface::WlSurface,
+};
+use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, delegate_noop};
+
+use super::{PlayState, Player, PlayerEvent, Seek, StateTracker, Stats, VideoRect};
+
+#[link(name = "gstwayland-1.0")]
+unsafe extern "C" {
+    fn gst_wl_display_handle_context_new(display: *mut c_void) -> *mut gst::ffi::GstContext;
+}
+
+/// Hardware decoders that playbin3 should pick over libav when present (NVIDIA NVDEC, VA-API)
+const HW_DECODERS: &[&str] = &["nvh264dec", "nvh265dec", "nvav1dec", "vah264dec", "vah265dec", "vaav1dec"];
+
+struct WlState;
+
+impl Dispatch<WlRegistry, GlobalListContents> for WlState {
+    fn event(_: &mut Self, _: &WlRegistry, _: <WlRegistry as Proxy>::Event, _: &GlobalListContents, _: &Connection, _: &QueueHandle<Self>) {}
+}
+delegate_noop!(WlState: ignore WlCompositor);
+delegate_noop!(WlState: ignore WlSubcompositor);
+delegate_noop!(WlState: ignore WlSurface);
+delegate_noop!(WlState: ignore WlSubsurface);
+delegate_noop!(WlState: ignore WlRegion);
+delegate_noop!(WlState: ignore WlShm);
+delegate_noop!(WlState: ignore WlShmPool);
+delegate_noop!(WlState: ignore WlBuffer);
+
+/// The holder subsurface under GPUI's surface
+struct Holder {
+    conn: Connection,
+    queue: EventQueue<WlState>,
+    compositor: WlCompositor,
+    shm: WlShm,
+    surface: WlSurface,
+    sub: WlSubsurface,
+    buffer: Option<WlBuffer>,
+    size: (i32, i32),
+}
+
+impl Holder {
+    fn new(display: *mut c_void, parent: *mut c_void) -> Result<Self, String> {
+        // SAFETY: GPUI's wl_display lives as long as the app; the backend only borrows it
+        let backend = unsafe { Backend::from_foreign_display(display.cast()) };
+        let conn = Connection::from_backend(backend);
+        let (globals, queue) = registry_queue_init::<WlState>(&conn).map_err(|e| format!("wayland registry: {e}"))?;
+        let qh = queue.handle();
+        let compositor: WlCompositor = globals.bind(&qh, 4..=6, ()).map_err(|e| format!("wl_compositor: {e}"))?;
+        let subcompositor: WlSubcompositor = globals.bind(&qh, 1..=1, ()).map_err(|e| format!("wl_subcompositor: {e}"))?;
+        let shm: WlShm = globals.bind(&qh, 1..=1, ()).map_err(|e| format!("wl_shm: {e}"))?;
+        // SAFETY: GPUI's window handle is its live wl_surface proxy
+        let parent_id = unsafe { ObjectId::from_ptr(WlSurface::interface(), parent.cast()) }.map_err(|e| format!("GPUI surface: {e:?}"))?;
+        let parent = WlSurface::from_id(&conn, parent_id).map_err(|e| format!("GPUI surface: {e:?}"))?;
+
+        let surface = compositor.create_surface(&qh, ());
+        let sub = subcompositor.get_subsurface(&surface, &parent, &qh, ());
+        sub.place_below(&parent);
+        sub.set_desync();
+        // Clicks and keys go to GPUI, never to the video
+        let region = compositor.create_region(&qh, ());
+        surface.set_input_region(Some(&region));
+        region.destroy();
+        let mut h = Holder { conn, queue, compositor, shm, surface, sub, buffer: None, size: (0, 0) };
+        h.flush();
+        Ok(h)
+    }
+
+    /// A black buffer the size of the window (the letterbox colour, and it maps the tree), at the window's top left
+    fn resize(&mut self, win: VideoRect) -> Result<(), String> {
+        let (w, h) = (win.w.round().max(1.0) as i32, win.h.round().max(1.0) as i32);
+        self.sub.set_position(0, 0);
+        if (w, h) != self.size {
+            let bytes = w * h * 4;
+            // A fresh memfd reads as zeros: XRGB 0 is black, so no mapping is needed
+            let fd = unsafe { libc::memfd_create(c"kanal-video-holder".as_ptr(), libc::MFD_CLOEXEC) };
+            if fd < 0 {
+                return Err("memfd_create failed".into());
+            }
+            let fd = unsafe { OwnedFd::from_raw_fd(fd) };
+            if unsafe { libc::ftruncate(fd.as_raw_fd(), bytes as libc::off_t) } != 0 {
+                return Err("ftruncate failed".into());
+            }
+            let qh = self.queue.handle();
+            let pool = self.shm.create_pool(fd.as_fd(), bytes, &qh, ());
+            let buffer = pool.create_buffer(0, w, h, w * 4, wl_shm::Format::Xrgb8888, &qh, ());
+            pool.destroy();
+            self.surface.attach(Some(&buffer), 0, 0);
+            self.surface.damage_buffer(0, 0, w, h);
+            if let Some(old) = self.buffer.replace(buffer) {
+                old.destroy();
+            }
+            self.size = (w, h);
+        }
+        self.surface.commit();
+        self.flush();
+        Ok(())
+    }
+
+    fn flush(&mut self) {
+        let _ = self.queue.dispatch_pending(&mut WlState);
+        let _ = self.conn.flush();
+    }
+
+    fn ptr(&self) -> usize {
+        self.surface.id().as_ptr() as usize
+    }
+}
+
+impl Drop for Holder {
+    fn drop(&mut self) {
+        self.sub.destroy();
+        self.surface.destroy();
+        if let Some(b) = self.buffer.take() {
+            b.destroy();
+        }
+        let _ = &self.compositor;
+        let _ = self.conn.flush();
+    }
+}
+
+pub struct GstPlayer {
+    display: *mut c_void,
+    holder: Holder,
+    pipeline: Option<gst::Element>,
+    sink: Option<gst::Element>,
+    tracker: StateTracker,
+    state: PlayState,
+    error: Option<String>,
+    rect: Option<VideoRect>,
+    /// The whole window (the holder's size): also the sink's render rectangle until the screen gives one
+    /// (waylandsink fails its first frame with "Window has no size set" without a rectangle, and a title can load
+    /// before the next render passes its video rect)
+    window_rect: VideoRect,
+}
+
+impl GstPlayer {
+    pub fn new(window: &gpui_kit::Window) -> Result<Self, String> {
+        gst::init().map_err(|e| format!("GStreamer: {e}"))?;
+        if std::env::var("KANAL_HWDEC").as_deref() != Ok("0") {
+            for name in HW_DECODERS {
+                if let Some(f) = gst::ElementFactory::find(name) {
+                    f.set_rank(gst::Rank::PRIMARY + 10);
+                }
+            }
+        }
+        let wh = HasWindowHandle::window_handle(window).map_err(|e| e.to_string())?;
+        let RawWindowHandle::Wayland(w) = wh.as_raw() else { return Err("not a Wayland window".into()) };
+        let dh = HasDisplayHandle::display_handle(window).map_err(|e| e.to_string())?;
+        let RawDisplayHandle::Wayland(d) = dh.as_raw() else { return Err("not a Wayland display".into()) };
+        let display = d.display.as_ptr();
+        let mut holder = Holder::new(display, w.surface.as_ptr())?;
+        let vs = window.viewport_size();
+        let window_rect = VideoRect { x: 0.0, y: 0.0, w: f32::from(vs.width).max(1.0), h: f32::from(vs.height).max(1.0) };
+        holder.resize(window_rect)?;
+        Ok(GstPlayer { display, holder, pipeline: None, sink: None, tracker: StateTracker::default(), state: PlayState::Loading, error: None, rect: None, window_rect })
+    }
+
+    fn make_pipeline(&self, url: &str) -> Result<(gst::Element, gst::Element), String> {
+        let playbin = gst::ElementFactory::make("playbin3").property("uri", url).build().map_err(|e| format!("playbin3: {e}"))?;
+        // No `text`: the app draws DR's WebVTT itself (GPUI, over the video); with it playbin3 links the HLS subtitle
+        // rendition into a subtitleoverlay and burns the same lines into the picture a second time
+        playbin.set_property_from_str("flags", "video+audio+soft-volume+deinterlace+soft-colorbalance");
+        let sink = gst::ElementFactory::make("waylandsink").build().map_err(|e| format!("waylandsink: {e}"))?;
+        // Share GPUI's wl_display, so the holder surface is valid for the sink
+        let ctx: gst::Context = unsafe { glib::translate::from_glib_full(gst_wl_display_handle_context_new(self.display)) };
+        sink.set_context(&ctx);
+        let overlay = sink.dynamic_cast_ref::<gstreamer_video::VideoOverlay>().ok_or("waylandsink is not a VideoOverlay")?;
+        // SAFETY: the holder outlives the pipeline (stop() runs before the holder drops)
+        unsafe { overlay.set_window_handle(self.holder.ptr()) };
+        let r = self.rect.unwrap_or(self.window_rect);
+        let _ = overlay.set_render_rectangle(r.x.round() as i32, r.y.round() as i32, r.w.round() as i32, r.h.round() as i32);
+        playbin.set_property("video-sink", &sink);
+        if let Ok(a) = std::env::var("KANAL_AUDIO_SINK") {
+            // e.g. "fakesink sync=true" for a headless test without an audio server
+            let audio = gst::parse::bin_from_description(&a, true).map_err(|e| format!("audio sink {a}: {e}"))?;
+            playbin.set_property("audio-sink", &audio);
+        }
+        Ok((playbin, sink))
+    }
+
+    fn decoder(&self) -> Option<String> {
+        let bin = self.pipeline.as_ref()?.downcast_ref::<gst::Bin>()?;
+        bin.iterate_recurse().into_iter().flatten().find_map(|e| {
+            let f = e.factory()?;
+            f.klass().contains("Decoder/Video").then(|| f.name().to_string())
+        })
+    }
+}
+
+impl Player for GstPlayer {
+    fn load(&mut self, url: &str) -> Result<(), String> {
+        self.stop();
+        let (pipeline, sink) = self.make_pipeline(url)?;
+        pipeline.set_state(gst::State::Playing).map_err(|e| format!("cannot play: {e}"))?;
+        self.pipeline = Some(pipeline);
+        self.sink = Some(sink);
+        self.tracker = StateTracker::default();
+        self.state = PlayState::Loading;
+        self.error = None;
+        Ok(())
+    }
+
+    fn play(&mut self) {
+        if let Some(p) = &self.pipeline {
+            let _ = p.set_state(gst::State::Playing);
+        }
+    }
+
+    fn pause(&mut self) {
+        if let Some(p) = &self.pipeline {
+            let _ = p.set_state(gst::State::Paused);
+        }
+    }
+
+    fn seek(&mut self, to: f64, how: Seek) {
+        if let Some(p) = &self.pipeline {
+            let flags = match how {
+                Seek::Fast => gst::SeekFlags::FLUSH | gst::SeekFlags::KEY_UNIT,
+                Seek::Exact => gst::SeekFlags::FLUSH | gst::SeekFlags::ACCURATE,
+            };
+            let _ = p.seek_simple(flags, gst::ClockTime::from_nseconds((to.max(0.0) * 1e9) as u64));
+        }
+    }
+
+    fn position(&self) -> Option<f64> {
+        self.pipeline.as_ref()?.query_position::<gst::ClockTime>().map(|t| t.nseconds() as f64 / 1e9)
+    }
+
+    fn duration(&self) -> Option<f64> {
+        self.pipeline.as_ref()?.query_duration::<gst::ClockTime>().map(|t| t.nseconds() as f64 / 1e9)
+    }
+
+    fn state(&self) -> PlayState {
+        self.state
+    }
+
+    fn poll_events(&mut self) -> Vec<PlayerEvent> {
+        let mut out = Vec::new();
+        let Some(pipeline) = self.pipeline.clone() else { return out };
+        let Some(bus) = pipeline.bus() else { return out };
+        while let Some(msg) = bus.pop() {
+            use gst::MessageView;
+            match msg.view() {
+                MessageView::Error(e) => {
+                    self.state = PlayState::Failed;
+                    self.error = Some(format!("{} ({})", e.error(), e.debug().map(|d| d.to_string()).unwrap_or_default()));
+                }
+                MessageView::Eos(_) => self.state = PlayState::Ended,
+                MessageView::Buffering(b) if self.state != PlayState::Failed => {
+                    if b.percent() < 100 {
+                        self.state = PlayState::Buffering;
+                    }
+                }
+                MessageView::StateChanged(s) if msg.src() == Some(pipeline.upcast_ref::<gst::Object>()) => match s.current() {
+                    gst::State::Playing => self.state = PlayState::Playing,
+                    gst::State::Paused if self.state == PlayState::Playing => self.state = PlayState::Paused,
+                    _ => {}
+                },
+                _ => {}
+            }
+        }
+        if self.state == PlayState::Buffering && pipeline.current_state() == gst::State::Playing {
+            let rendered = self.stats().rendered_frames.unwrap_or(0);
+            if rendered > 0 {
+                self.state = PlayState::Playing;
+            }
+        }
+        self.tracker.update(self.state, self.error.clone(), &mut out);
+        self.holder.flush();
+        out
+    }
+
+    fn set_video_rect(&mut self, r: VideoRect) {
+        if self.rect == Some(r) {
+            return;
+        }
+        self.rect = Some(r);
+        if let Some(sink) = &self.sink
+            && let Some(overlay) = sink.dynamic_cast_ref::<gstreamer_video::VideoOverlay>()
+        {
+            // In the holder's (= the window's) coordinates
+            let _ = overlay.set_render_rectangle(r.x.round() as i32, r.y.round() as i32, r.w.round() as i32, r.h.round() as i32);
+            overlay.expose();
+        }
+    }
+
+    fn set_window_size(&mut self, w: f32, h: f32) {
+        let win = VideoRect { x: 0.0, y: 0.0, w: w.max(1.0), h: h.max(1.0) };
+        if win == self.window_rect {
+            return;
+        }
+        self.window_rect = win;
+        if let Err(e) = self.holder.resize(win) {
+            eprintln!("kanal: video holder: {e}");
+        }
+    }
+
+    fn stats(&self) -> Stats {
+        let mut s = Stats::default();
+        if let Some(sink) = &self.sink {
+            let st = sink.property::<gst::Structure>("stats");
+            s.rendered_frames = st.get::<u64>("rendered").ok();
+            s.dropped_frames = st.get::<u64>("dropped").ok().map(|d| d as i64);
+            if let Some(caps) = sink.static_pad("sink").and_then(|p| p.current_caps())
+                && let Some(c) = caps.structure(0)
+            {
+                s.width = c.get::<i32>("width").ok().map(|v| v as u32);
+                s.height = c.get::<i32>("height").ok().map(|v| v as u32);
+            }
+        }
+        s.decoder = self.decoder();
+        s
+    }
+
+    fn stop(&mut self) {
+        if let Some(p) = self.pipeline.take() {
+            let _ = p.set_state(gst::State::Null);
+        }
+        self.sink = None;
+    }
+}
+
+impl Drop for GstPlayer {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}

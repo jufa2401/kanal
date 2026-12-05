@@ -1,0 +1,3 @@
+Fetched by scripts/licenses.ts fetch-missing for accesskit_unix 0.24.1:
+LICENSE-MIT  https://raw.githubusercontent.com/AccessKit/accesskit/HEAD/LICENSE-MIT
+LICENSE-APACHE  https://raw.githubusercontent.com/AccessKit/accesskit/HEAD/LICENSE-APACHE

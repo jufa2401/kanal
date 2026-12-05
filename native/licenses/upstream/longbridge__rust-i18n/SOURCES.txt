@@ -1,0 +1,2 @@
+Fetched by scripts/licenses.ts fetch-missing for rust-i18n-support 4.2.4:
+LICENSE  https://raw.githubusercontent.com/longbridge/rust-i18n/HEAD/LICENSE

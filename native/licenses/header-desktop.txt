@@ -1,0 +1,25 @@
+Kanal, desktop app: third-party notices
+==============================================================================
+
+Kanal is free software under the GNU General Public License, version 3 only (the file LICENSE is in Contents/Resources of the macOS bundle, next to this one).
+Copyright (C) 2026 jufa2401. A Rust port of Bolli DR by aktiwers (GPL-3.0-only), https://github.com/aktiwers/bolli-dr;
+the parts derived from it: Bolli DR (C) aktiwers and contributors.
+
+Corresponding source (GPL-3.0 section 6): https://github.com/jufa2401/kanal, build instructions in README.md. The
+exact commit a build was made from is named in the app's Om page (Settings > Om Kanal) and in SOURCE.txt next to
+this file.
+
+Kanal is not affiliated with or endorsed by DR (Danmarks Radio). DR, DRTV, DR1, DR2, DR Ramasjang, TVA and the other names, logos,
+programmes, images and subtitles belong to DR and are shown only as the user's own DR account is entitled to them.
+
+This file lists every third-party component that is compiled into the desktop app, with the licence notices their licences
+ask for. It is generated: do not edit it by hand; native/scripts/licenses.ts writes it (desktop --write) and checks it
+(desktop --check) from the dependency tree, native/licenses/ holds the hand-written parts.
+
+#if source
+Build: local, for personal use (cargo feature h264-source, the default): OpenH264 compiled in from source (part 1).
+#endif
+#if cisco
+Build: distribution (scripts/remote-build.sh --dist, bundle.sh --dist): no OpenH264 compiled in; the user downloads
+Cisco's OpenH264 binary from Cisco when switching the scrub preview on (part 1, with Cisco's binary licence).
+#endif

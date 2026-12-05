@@ -1,0 +1,46 @@
+---
+source: core/tests/snapshots.rs
+expression: "&cues"
+---
+[
+    Cue {
+        start: 44.88,
+        end: 51.24,
+        text: "test tekst linje opdigtet tekst,\ntest tekst linje opdigtet eksempel i-",
+    },
+    Cue {
+        start: 51.36,
+        end: 56.8,
+        text: "- tests tekst linje opdigtet,\ntest tekst linje det.",
+    },
+    Cue {
+        start: 59.4,
+        end: 63.36,
+        text: "test tekst linje opdigtet eksempel i.",
+    },
+    Cue {
+        start: 63.48,
+        end: 68.16,
+        text: "test tekst linje opdigtet det\ntests tekst linje opdigtet.",
+    },
+    Cue {
+        start: 70.04,
+        end: 73.36,
+        text: "test tekst linje teksten,\ntest tekst linje.",
+    },
+    Cue {
+        start: 73.48,
+        end: 78.28,
+        text: "test tekst linje fiktiv,\ntest tekst linje opdigtet eksempel er?",
+    },
+    Cue {
+        start: 78.4,
+        end: 79.76,
+        text: "test tekst linje.",
+    },
+    Cue {
+        start: 83.08,
+        end: 86.48,
+        text: "tests tekst linje opdigtet eksempel?",
+    },
+]

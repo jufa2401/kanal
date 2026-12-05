@@ -1,0 +1,93 @@
+---
+source: core/tests/snapshots.rs
+expression: "search::parse_search(&fixture(\"search.json\")).unwrap()"
+---
+SearchResult {
+    series: [
+        SearchItem {
+            id: "900022",
+            kind: "show",
+            title: "Testserie 4",
+            subtitle: "Fiktionsserie | 1 SÆSON",
+            description: "test tekst linje opdigtet eksempel fiktiv det",
+            path: "/serie/testtitel-17_900022",
+            watch_path: "",
+            duration: 0.0,
+            episode_number: 0,
+            season_number: 0,
+            year: 0,
+            images: Images {
+                tile: "https://images.example.invalid/api/ResizeImage/$value?Format='jpg'&Quality=85&ImageId='90000064'&EntityType='Item'&EntityId='900022'&Width=1920&Height=1080",
+                poster: "https://images.example.invalid/api/ResizeImage/$value?Format='jpg'&Quality=85&ImageId='90000063'&EntityType='Item'&EntityId='900022'&Width=1440&Height=2160",
+                wallpaper: "https://images.example.invalid/api/ResizeImage/$value?Format='jpg'&Quality=85&ImageId='90000062'&EntityType='Item'&EntityId='900022'&Width=1920&Height=1080",
+            },
+            show_id: None,
+            event: None,
+        },
+        SearchItem {
+            id: "900023",
+            kind: "show",
+            title: "Testserie 5",
+            subtitle: "Dokumentar | 1 SÆSON",
+            description: "test tekst linje opdigtet eksempel fiktiv test tekst linje opdigtet eksempel fiktiv test tekst linje opdigtet eksempel fiktiv test tekst linje opdigtet eksempel fiktiv test tekst linje fiktiv",
+            path: "/serie/testtitel-18_900023",
+            watch_path: "",
+            duration: 0.0,
+            episode_number: 0,
+            season_number: 0,
+            year: 0,
+            images: Images {
+                tile: "https://images.example.invalid/api/ResizeImage/$value?Format='jpg'&Quality=85&ImageId='90000067'&EntityType='Item'&EntityId='900023'&Width=1920&Height=1080",
+                poster: "https://images.example.invalid/api/ResizeImage/$value?Format='jpg'&Quality=85&ImageId='90000065'&EntityType='Item'&EntityId='900023'&Width=1440&Height=2160",
+                wallpaper: "https://images.example.invalid/api/ResizeImage/$value?Format='jpg'&Quality=85&ImageId='90000066'&EntityType='Item'&EntityId='900023'&Width=1920&Height=1080",
+            },
+            show_id: None,
+            event: None,
+        },
+    ],
+    movies: [],
+    playable: [
+        SearchItem {
+            id: "900024",
+            kind: "program",
+            title: "Testprogram 4",
+            subtitle: "Underholdning | 1T 26M",
+            description: "test tekst linje opdigtet eksempel fiktiv test tekst linje opdigtet eksempel fiktiv test tekst linje opdigtet eksempel fiktiv test tekst linje opdigtet eksempel fiktiv test tekst linje opdigtet eksempel fiktiv test tekst linje opdigtet eksempel fiktiv",
+            path: "/program/testtitel-19_900024",
+            watch_path: "/se/testtitel-19_900024",
+            duration: 5179.0,
+            episode_number: 0,
+            season_number: 0,
+            year: 1998,
+            images: Images {
+                tile: "https://images.example.invalid/api/ResizeImage/$value?Format='png'&Quality=85&ImageId='90000070'&EntityType='Item'&EntityId='900024'&Width=1920&Height=1080",
+                poster: "https://images.example.invalid/api/ResizeImage/$value?Format='png'&Quality=85&ImageId='90000069'&EntityType='Item'&EntityId='900024'&Width=1440&Height=2160",
+                wallpaper: "https://images.example.invalid/api/ResizeImage/$value?Format='png'&Quality=85&ImageId='90000068'&EntityType='Item'&EntityId='900024'&Width=1920&Height=1080",
+            },
+            show_id: None,
+            event: None,
+        },
+        SearchItem {
+            id: "900025",
+            kind: "episode",
+            title: "Testserie 6: Testafsnit 13",
+            subtitle: "1. Testafsnit 13",
+            description: "test tekst linje opdigtet eksempel fiktiv test tekst linje opdigtet eksempel fiktiv test tekst linje opdigtet eksempel fiktiv test tekst linje opdigtet eksempel fiktiv test tekst linje opdigtet eksempel fiktiv test tekst linje opdigtet eksempel fiktiv det",
+            path: "/episode/testtitel-20_900025",
+            watch_path: "/se/testtitel-20_900025",
+            duration: 3515.0,
+            episode_number: 1,
+            season_number: 0,
+            year: 2023,
+            images: Images {
+                tile: "https://images.example.invalid/api/ResizeImage/$value?Format='jpg'&Quality=85&ImageId='90000072'&EntityType='Item'&EntityId='900025'&Width=1920&Height=1080",
+                poster: "https://images.example.invalid/api/ResizeImage/$value?Format='png'&Quality=85&ImageId='90000073'&EntityType='Item'&EntityId='900025'&Width=1440&Height=2160",
+                wallpaper: "https://images.example.invalid/api/ResizeImage/$value?Format='jpg'&Quality=85&ImageId='90000071'&EntityType='Item'&EntityId='900025'&Width=1920&Height=1080",
+            },
+            show_id: Some(
+                "900027",
+            ),
+            event: None,
+        },
+    ],
+}

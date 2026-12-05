@@ -1,0 +1,1 @@
+Hand-made for qrcodegen 1.8.0: the crate ships no licence file; this is the licence header of its src/lib.rs (https://github.com/nayuki/QR-Code-generator).

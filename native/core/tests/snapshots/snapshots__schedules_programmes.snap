@@ -1,0 +1,62 @@
+---
+source: core/tests/snapshots.rs
+expression: sorted
+---
+{
+    "20875": [
+        Programme {
+            id: "a000006",
+            channel_id: "20875",
+            start: 1796388300000,
+            end: 1796389800000,
+            start_clock: "13:45",
+            end_clock: "14:10",
+            title: "Testafsnit 11",
+            description: "test tekst linje opdigtet eksempel fiktiv test tekst linje opdigtet eksempel fiktiv test tekst linje opdigtet eksempel fiktiv test tekst linje opdigtet eksempel fiktiv test tekst linje opdigtet eksempel fiktiv test tekst linje opdigtet eksempel fiktiv test tekst linje opdigtet eksempel fiktiv test tekst linje opdigtet eksempel fiktiv test tekst linje opdigtet eksempel fiktiv test tekst linje opdigtet eksempel fiktiv test tekst linje opdigtet eksempel fiktiv test tekst linje opdigtet eksempel fiktiv er",
+            image: "https://images.example.invalid/api/ResizeImage/$value?Format='jpg'&Quality=85&ImageId='90000055'&EntityType='LinearSchedule'&EntityId='a00000a0-0000-4000-8000-000000000005'&Width=1920&Height=1080",
+            item_id: "900019",
+            path: "/episode/testtitel-14_900019",
+        },
+        Programme {
+            id: "a000007",
+            channel_id: "20875",
+            start: 1796389800000,
+            end: 1796391600000,
+            start_clock: "14:10",
+            end_clock: "14:40",
+            title: "Testafsnit 12",
+            description: "test tekst linje opdigtet eksempel fiktiv test tekst linje opdigtet eksempel fiktiv test tekst linje opdigtet eksempel fiktiv test tekst linje opdigtet eksempel fiktiv test tekst linje opdigtet eksempel fiktiv test tekst linje opdigtet eksempel fiktiv test tekst linje det",
+            image: "https://images.example.invalid/api/ResizeImage/$value?Format='jpg'&Quality=85&ImageId='90000057'&EntityType='LinearSchedule'&EntityId='a00000b0-0000-4000-8000-000000000006'&Width=1920&Height=1080",
+            item_id: "900020",
+            path: "/episode/testtitel-15_900020",
+        },
+    ],
+    "20876": [
+        Programme {
+            id: "a0000080-0000-4000-8000-000000000003",
+            channel_id: "20876",
+            start: 1796382000000,
+            end: 1796400900000,
+            start_clock: "12:00",
+            end_clock: "17:15",
+            title: "Testprogram 2",
+            description: "test tekst linje opdigtet eksempel fiktiv test tekst linje opdigtet eksempel fiktiv test tekst linje opdigtet eksempel fiktiv test tekst linje opdigtet eksempel det",
+            image: "https://images.example.invalid/api/ResizeImage/$value?Format='png'&Quality=85&ImageId='90000059'&EntityType='LinearSchedule'&EntityId='a00000c0-0000-4000-8000-000000000007'&Width=1920&Height=1080",
+            item_id: "",
+            path: "",
+        },
+        Programme {
+            id: "a000009",
+            channel_id: "20876",
+            start: 1796400900000,
+            end: 1796402100000,
+            start_clock: "17:15",
+            end_clock: "17:35",
+            title: "Testprogram 3",
+            description: "tests tekst linje opdigtet eksempel fiktiv test tekst linje opdigtet eksempel fiktiv test tekst linje opdigtet eksempel fiktiv test tekst linje opdigtet eksempel fiktiv test tekst linje opdigtet eksempel fiktiv test tekst linje opdigtet eksempel fiktiv test tekst linje opdigtet eksempel fiktiv test tekst linje opdigtet eksempel fiktiv test tekst linje opdigtet eksempel fiktiv test tekst linje opdigtet eksempel fiktiv test tekst linje opdigtet eksempel fiktiv test tekst linje opdigtet eksempel fiktiv",
+            image: "https://images.example.invalid/api/ResizeImage/$value?Format='jpg'&Quality=85&ImageId='90000061'&EntityType='LinearSchedule'&EntityId='a00000d0-0000-4000-8000-000000000008'&Width=1920&Height=1080",
+            item_id: "900021",
+            path: "/program/testtitel-16_900021",
+        },
+    ],
+}

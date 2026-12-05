@@ -1,0 +1,126 @@
+#if source
+## OpenH264
+
+Cisco's H.264 codec (https://github.com/cisco/openh264), upstream commit 1bca62311e447fd9c39fc93de2c4b96cd5ce971c,
+compiled from source into the app by the Rust crate openh264-sys2 0.9.10 (Ralf Biedert, BSD-2-Clause; see part 2). Only
+the decoder is used: it decodes the keyframes of the scrub preview.
+
+Patent note: H.264 is covered by patents. Cisco's royalty-free patent licence for OpenH264 covers only the binaries
+Cisco itself builds and distributes. This build compiles OpenH264 from source, so that licence does not apply to it:
+it is a local build for personal use (cargo feature h264-source). Builds for others use the distribution variant
+(native/docs/h264-variants.md), which has no OpenH264 compiled in.
+
+Copyright and licence of the OpenH264 source, as compiled in (upstream LICENSE):
+
+  Copyright (c) 2013, Cisco Systems
+  All rights reserved.
+
+  Redistribution and use in source and binary forms, with or without modification,
+  are permitted provided that the following conditions are met:
+
+  * Redistributions of source code must retain the above copyright notice, this
+    list of conditions and the following disclaimer.
+
+  * Redistributions in binary form must reproduce the above copyright notice, this
+    list of conditions and the following disclaimer in the documentation and/or
+    other materials provided with the distribution.
+
+  THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+  ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+  WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+  DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR
+  ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+  (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+  LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
+  ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+  (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+  SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+Some OpenH264 source files carry another copyright holder under the same BSD-2-Clause text ("Copyright (c) 2024, ARM
+Ltd.": the aarch64 NEON code, compiled into the desktop app on Apple Silicon) or under an MIT-style text (Loongson
+Technology: the MIPS and LoongArch code, which neither app builds).
+
+
+#endif
+#if none
+## OpenH264: not in this build
+
+This distribution build (without the cargo feature h264-source) contains no H.264 decoder: the scrub preview shows
+the time only. Cisco's own prebuilt OpenH264 for 32-bit ARM Linux, the only OpenH264 binary Cisco's patent licence
+covers, needs glibc 2.34 and libstdc++, which webOS 5 (glibc 2.28) does not have, so it cannot be used on the TV; a
+build of OpenH264 from source is not covered by that licence. Local builds for personal use compile OpenH264 in
+(native/docs/h264-variants.md).
+
+
+#endif
+## SDL3 for webOS
+
+webosbrew's SDL3 for webOS (https://github.com/webosbrew/SDL-webOS, tag release-3.4.16-webos.6; zlib licence, Copyright
+(C) 1997-2026 Sam Lantinga) is linked into the TV app statically, with the third-party code it contains (SDL's libm,
+stb_image, yuv_rgb, HIDAPI, the Wayland protocol code and others). Their notices are at the end of this part
+(generated from that tag's source). When SDL3 cannot start, the app falls back to the TV's own SDL2, loaded at run time.
+
+#if source
+## C++ and compiler runtime (libc++, libc++abi, libunwind, compiler-rt)
+
+OpenH264 is C++. The TV app is cross-built with Zig (https://ziglang.org, MIT licence, Copyright (c) Zig contributors) and
+cargo-zigbuild, and Zig's own copy of LLVM's C++ standard library (libc++, libc++abi), libunwind and compiler-rt is
+linked into the binary statically. These are Copyright (c) LLVM Project contributors, under the Apache License,
+Version 2.0 with LLVM Exceptions (the Apache text is in part 3, under the crates that use it; the exceptions follow). The
+exceptions let such parts be redistributed in object form without the Apache attribution conditions; they are named here
+all the same.
+
+  ---- LLVM Exceptions to the Apache 2.0 License ----
+
+  As an exception, if, as a result of your compiling your source code, portions
+  of this Software are embedded into an Object form of such source code, you
+  may redistribute such embedded portions in such Object form without complying
+  with the conditions of Sections 4(a), 4(b) and 4(d) of the License.
+
+  In addition, if you combine or link compiled forms of this Software with
+  software that is licensed under the GPLv2 ("Combined Software") and if a
+  court of competent jurisdiction determines that the patent provision (Section
+  3), the indemnity provision (Section 9) or other Section of the License
+  conflicts with the conditions of the GPLv2, you may retroactively and
+  prospectively choose to deem waived or otherwise exclude such Section(s) of
+  the License, but only in their entirety and only with respect to the Combined
+  Software.
+
+#endif
+#if none
+## Compiler runtime (libunwind, compiler-rt)
+
+This build has no C++ code, so no C++ standard library is linked in. The TV app is cross-built with Zig
+(https://ziglang.org, MIT licence, Copyright (c) Zig contributors) and cargo-zigbuild, and Zig's own copy of LLVM's
+libunwind (the Rust standard library's unwinder) and compiler-rt is linked into the binary statically. These are
+Copyright (c) LLVM Project contributors, under the Apache License, Version 2.0 with LLVM Exceptions (the Apache text is
+in part 3, under the crates that use it; the exceptions follow). The exceptions let such parts be redistributed in
+object form without the Apache attribution conditions; they are named here all the same.
+
+  ---- LLVM Exceptions to the Apache 2.0 License ----
+
+  As an exception, if, as a result of your compiling your source code, portions
+  of this Software are embedded into an Object form of such source code, you
+  may redistribute such embedded portions in such Object form without complying
+  with the conditions of Sections 4(a), 4(b) and 4(d) of the License.
+
+  In addition, if you combine or link compiled forms of this Software with
+  software that is licensed under the GPLv2 ("Combined Software") and if a
+  court of competent jurisdiction determines that the patent provision (Section
+  3), the indemnity provision (Section 9) or other Section of the License
+  conflicts with the conditions of the GPLv2, you may retroactively and
+  prospectively choose to deem waived or otherwise exclude such Section(s) of
+  the License, but only in their entirety and only with respect to the Combined
+  Software.
+
+#endif
+## The Rust standard library
+
+Every Rust binary contains the Rust standard library and compiler_builtins (Copyright (c) The Rust Project Developers,
+MIT OR Apache-2.0; the texts are in part 3).
+
+## Not part of the app: the TV's own libraries
+
+The TV's glibc (libc, libm, libpthread, libdl), its SDL2, SDL2_ttf and SDL2_image (the fallback), its libwebp (WebP
+artwork) and its LG_Smart_UI fonts belong to LG's firmware. The app loads them from the TV at run time and does not
+contain or redistribute them. The app bundles no fonts and no artwork of DR's; its launcher icons are our own drawing.

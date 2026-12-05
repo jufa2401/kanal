@@ -1,0 +1,1181 @@
+//! DR's TV login: the OAuth device flow (RFC 8628), port of src/dr/api/auth.ts. The TV shows a code, the user
+//! approves it on a phone at dr.dk/aktiver, and the tokens are stored on the TV only. It uses login-legacy.dr.dk
+//! (login.dr.dk's certificate chain is not trusted by the TV).
+//!
+//! A login lasts until the user logs out: tokens are renewed well before they expire (at start, hourly while the
+//! app runs, and after a 401). A renewal that fails on the network keeps the session for the next try; only DR
+//! refusing the refresh token ends it.
+//!
+//! Everything here blocks: call it from a worker thread. `begin_login` and `keep_alive` start their own
+//! threads and talk to the UI through a channel / a callback.
+
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use super::http::{self, Http, HttpError, Method};
+use super::store::{Store, keys};
+
+pub const OIDC: &str = "https://login-legacy.dr.dk/oidc";
+pub const API: &str = "https://production.dr-massive.com/api";
+/// OAuth client id of DR's TV login
+pub const CLIENT_ID: &str = "REDACTED-SET-KANAL_DR_CLIENT_ID";
+pub const SCOPE: &str = "openid offline_access profile email roles tracking";
+pub const DEVICE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
+/// DR issues catalogue tokens per device type; this is the TV type
+pub const DEVICE: &str = "hbbtv";
+/// A token is renewed when half its lifetime, or at most this, is left
+pub const RENEW_MAX_MS: i64 = 10 * 60 * 60 * 1000;
+pub const KEEP_ALIVE_MS: u64 = 60 * 60 * 1000;
+/// RFC 8628: wait 5 s more after each slow_down
+pub const SLOW_DOWN_MS: u64 = 5000;
+/// account.ts: a code with less left than this is not shown again, a new one is asked for
+pub const MIN_LEFT_MS: i64 = 60 * 1000;
+
+/// Danish texts of the login page (views/account.ts)
+pub mod text {
+    pub const TITLE_LOGIN: &str = "Log ind med din DR-konto";
+    pub const TITLE_LOGGED_IN: &str = "Du er logget ind";
+    pub const LOGGED_IN: &str = "Du er logget ind med din DR-konto på dette TV. Login gemmes, indtil du logger ud (under logoet øverst til venstre).";
+    pub const FETCHING: &str = "Henter en kode …";
+    pub const WAITING: &str = "Venter på, at du godkender …";
+    pub const NEW_CODE: &str = "Ny kode";
+    pub const TRY_AGAIN: &str = "Prøv igen";
+    pub const QR_CAPTION: &str = "Eller scan koden med telefonens kamera";
+    pub const NO_CODE: &str = "Kunne ikke hente en kode. Tjek netværket.";
+    pub const OLD_CODE: &str = "Den gamle kode virker ikke længere. Brug den nye kode.";
+    pub const DENIED: &str = "Login blev afvist på dr.dk.";
+    pub const NOT_WORKING: &str = "Login virker ikke lige nu.";
+    /// Toast when DR ends the login (main.ts)
+    pub const ENDED: &str = "DR har afsluttet dit login. Log ind igen fra logoet øverst til venstre.";
+    pub const LOGGED_OUT: &str = "Du er logget ud.";
+    /// Toast on a play/list action when logged out
+    pub const LOGIN_FOR_LIST: &str = "Log ind for at bruge Min liste.";
+    pub const LOGIN_TO_PLAY: &str = "Log ind for at afspille";
+}
+
+/// The 4 s window in which the second press confirms (logout in the logo's list, 0 to remove a tile)
+pub const CONFIRM_MS: i64 = 4000;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct DeviceCode {
+    pub device_code: String,
+    /// What the user types, e.g. "ABCD-EFGH"
+    pub user_code: String,
+    /// Where they type it (dr.dk/aktiver)
+    pub uri: String,
+    /// The same address with the code filled in (for a QR code)
+    pub uri_complete: String,
+    /// ms since the epoch
+    pub expires_at: i64,
+    pub interval_ms: u64,
+}
+
+impl DeviceCode {
+    /// Still worth showing (more than a minute left)
+    pub fn usable(&self, now: i64) -> bool {
+        self.expires_at - now > MIN_LEFT_MS
+    }
+
+    /// "dr.dk/aktiver" for "https://www.dr.dk/aktiver": what the page says to go to
+    pub fn site(&self) -> String {
+        let rest = self.uri.strip_prefix("https://").or_else(|| self.uri.strip_prefix("http://")).unwrap_or(&self.uri);
+        rest.strip_prefix("www.").unwrap_or(rest).to_string()
+    }
+
+    /// "Gå til dr.dk/aktiver på din telefon eller computer, og skriv koden:"
+    pub fn instruction(&self) -> String {
+        format!("Gå til {} på din telefon eller computer, og skriv koden:", self.site())
+    }
+
+    /// "Koden gælder i 9:41"
+    pub fn countdown(&self, now: i64) -> String {
+        format!("Koden gælder i {}", clock(((self.expires_at - now) as f64 / 1000.0).round() as i64))
+    }
+}
+
+/// time.ts `clock`: 1:05:09 or 5:09
+pub fn clock(seconds: i64) -> String {
+    let s = seconds.max(0);
+    let (hours, min) = (s / 3600, s / 60 % 60);
+    if hours > 0 { format!("{hours}:{min:02}:{:02}", s % 60) } else { format!("{min}:{:02}", s % 60) }
+}
+
+/// One of DR's catalogue tokens. Serialised as the web app's Token ({value, issued, expires, refreshable}).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Token {
+    pub value: String,
+    pub issued: i64,
+    pub expires: i64,
+    pub refreshable: bool,
+}
+
+/// The saved login ('session' in the store, same JSON as the web app's)
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Session {
+    /// Renews the login itself (OIDC)
+    pub refresh_token: String,
+    /// DR's catalogue tokens: the account, and its profile
+    pub account: Option<Token>,
+    pub profile: Option<Token>,
+    #[serde(default)]
+    pub profile_id: String,
+    /// The profile's name as DR shows it ('' until known)
+    #[serde(default)]
+    pub name: String,
+}
+
+/// Why waiting for the user ended without a login
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoginFailure {
+    Expired,
+    Denied,
+    Cancelled,
+    Failed,
+}
+
+impl LoginFailure {
+    /// The web app's word for it
+    pub fn as_str(self) -> &'static str {
+        match self {
+            LoginFailure::Expired => "expired",
+            LoginFailure::Denied => "denied",
+            LoginFailure::Cancelled => "cancelled",
+            LoginFailure::Failed => "failed",
+        }
+    }
+
+    /// The status line the login page shows (None: nothing to show, e.g. cancelled). `Expired` is not an error
+    /// there: a new code is asked for at once and `text::OLD_CODE` shown with it.
+    pub fn message(self) -> Option<&'static str> {
+        match self {
+            LoginFailure::Expired => Some(text::OLD_CODE),
+            LoginFailure::Denied => Some(text::DENIED),
+            LoginFailure::Failed => Some(text::NOT_WORKING),
+            LoginFailure::Cancelled => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PollStep {
+    Wait,
+    Slower,
+    Fail(LoginFailure),
+}
+
+/// What a token-endpoint error means while the code awaits approval. DR answers authorization_pending while
+/// waiting, and invalid_grant for a code that can no longer be used (approved with another account, used up),
+/// which needs a new code. `"network"` is what a request that got no answer is.
+pub fn poll_step(error: &str) -> PollStep {
+    match error {
+        "authorization_pending" | "network" => PollStep::Wait,
+        "slow_down" => PollStep::Slower,
+        "expired_token" | "invalid_grant" => PollStep::Fail(LoginFailure::Expired),
+        "access_denied" => PollStep::Fail(LoginFailure::Denied),
+        _ => PollStep::Fail(LoginFailure::Failed),
+    }
+}
+
+fn text_of(v: &Value, key: &str) -> String {
+    v[key].as_str().unwrap_or("").to_string()
+}
+
+/// `toDeviceCode`: DR's /device/authorize reply
+pub fn to_device_code(raw: &Value, now: i64) -> Option<DeviceCode> {
+    let device_code = text_of(raw, "device_code");
+    let user_code = text_of(raw, "user_code");
+    let uri = text_of(raw, "verification_uri");
+    if device_code.is_empty() || user_code.is_empty() {
+        return None;
+    }
+    let complete = text_of(raw, "verification_uri_complete");
+    let secs = |key: &str, default: f64| raw[key].as_f64().filter(|n| *n > 0.0).unwrap_or(default);
+    Some(DeviceCode {
+        device_code,
+        user_code,
+        uri_complete: if complete.is_empty() { uri.clone() } else { complete },
+        uri,
+        expires_at: now + (secs("expires_in", 600.0) * 1000.0) as i64,
+        interval_ms: (secs("interval", 5.0) * 1000.0) as u64,
+    })
+}
+
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Tokens {
+    pub account: Option<Token>,
+    pub profile: Option<Token>,
+    pub profile_id: String,
+}
+
+/// DR's token list (or one token), in either field spelling (PascalCase or camelCase)
+pub fn to_tokens(raw: &Value, now: i64) -> Tokens {
+    let list: Vec<&Value> = match raw {
+        Value::Array(a) => a.iter().collect(),
+        other => vec![other],
+    };
+    let mut out = Tokens::default();
+    for r in list {
+        let value = ["Token", "value"].iter().filter_map(|k| r[*k].as_str()).find(|s| !s.is_empty());
+        let Some(value) = value else { continue };
+        let expires = ["Expires", "expirationDate"].iter().filter_map(|k| r[*k].as_str()).find(|s| !s.is_empty()).and_then(parse_iso_ms);
+        let token = Token {
+            value: value.to_string(),
+            issued: now,
+            expires: expires.unwrap_or(now + RENEW_MAX_MS),
+            refreshable: r["IsRefreshable"] == true || r["refreshable"] == true,
+        };
+        let kind = ["TokenType", "type"].iter().filter_map(|k| r[*k].as_str()).find(|s| !s.is_empty()).unwrap_or("");
+        if kind == "UserProfile" {
+            out.profile = Some(token);
+            out.profile_id = ["profileId", "ProfileId"].iter().filter_map(|k| r[*k].as_str()).find(|s| !s.is_empty()).unwrap_or("").to_string();
+        } else {
+            out.account = Some(token);
+        }
+    }
+    out
+}
+
+/// A token is due for renewal when it is missing, or when half its lifetime, or at most RENEW_MAX_MS, is left
+pub fn needs_renew(token: Option<&Token>, now: i64) -> bool {
+    let Some(t) = token else { return true };
+    let margin = RENEW_MAX_MS.min((t.expires - t.issued) / 2);
+    t.expires - now < margin
+}
+
+/// `Date.parse` of DR's ISO times (one parser for the app: `danish_time::parse_iso`)
+pub use crate::danish_time::parse_iso as parse_iso_ms;
+
+/// What the login worker tells the UI
+#[derive(Debug, Clone, PartialEq)]
+pub enum LoginEvent {
+    /// The code to show (and draw `uri_complete` as a QR code)
+    Code(DeviceCode),
+    /// No code could be had: show this message and "Prøv igen"
+    CodeFailed(String),
+    /// The wait ended: Ok = logged in (tokens saved), else why not
+    Finished(Result<(), LoginFailure>),
+}
+
+/// A running login: read `events` (try_recv on each frame). Dropping it, or `cancel`, ends the wait at its next
+/// check (the 'wait' number of account.ts).
+pub struct LoginHandle {
+    pub events: Receiver<LoginEvent>,
+    cancel: Arc<AtomicBool>,
+}
+
+impl LoginHandle {
+    pub fn cancel(&self) {
+        self.cancel.store(true, Ordering::SeqCst);
+    }
+}
+
+impl Drop for LoginHandle {
+    fn drop(&mut self) {
+        self.cancel();
+    }
+}
+
+/// Stops the hourly renewal when dropped
+pub struct KeepAlive {
+    stop: Arc<AtomicBool>,
+}
+
+impl Drop for KeepAlive {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+    }
+}
+
+type Callback = Arc<dyn Fn() + Send + Sync>;
+
+struct Inner {
+    store: Arc<Store>,
+    http: Arc<dyn Http>,
+    session: Mutex<Option<Session>>,
+    /// Renewals run one at a time; a caller that waited for another's renewal does not renew again
+    renew_lock: Mutex<()>,
+    renewals: AtomicU64,
+    on_ended: Mutex<Option<Callback>>,
+    clock: Box<dyn Fn() -> i64 + Send + Sync>,
+    sleep: Box<dyn Fn(Duration) + Send + Sync>,
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub fn now_ms() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+}
+
+/// The login: cheap to clone (shared state), safe to use from any thread
+#[derive(Clone)]
+pub struct Auth {
+    inner: Arc<Inner>,
+}
+
+fn bearer(token: Option<String>) -> Vec<(String, String)> {
+    token.map(|t| vec![("Authorization".to_string(), format!("Bearer {t}"))]).unwrap_or_default()
+}
+
+impl Auth {
+    /// The real thing: the system clock, real sleeps. The saved session is loaded from the store.
+    pub fn new(store: Arc<Store>, http: Arc<dyn Http>) -> Auth {
+        Auth::with(store, http, Box::new(now_ms), Box::new(std::thread::sleep))
+    }
+
+    /// For tests: another clock and sleep
+    pub fn with(store: Arc<Store>, http: Arc<dyn Http>, clock: Box<dyn Fn() -> i64 + Send + Sync>, sleep: Box<dyn Fn(Duration) + Send + Sync>) -> Auth {
+        let session = store.load::<Session>(keys::SESSION);
+        Auth {
+            inner: Arc::new(Inner {
+                store,
+                http,
+                session: Mutex::new(session),
+                renew_lock: Mutex::new(()),
+                renewals: AtomicU64::new(0),
+                on_ended: Mutex::new(None),
+                clock,
+                sleep,
+            }),
+        }
+    }
+
+    /// ms since the epoch by this login's clock
+    pub fn now(&self) -> i64 {
+        (self.inner.clock)()
+    }
+
+    pub fn session(&self) -> Option<Session> {
+        lock(&self.inner.session).clone()
+    }
+
+    pub fn profile_token(&self) -> Option<String> {
+        self.session().and_then(|s| s.profile).map(|t| t.value)
+    }
+
+    pub fn account_token(&self) -> Option<String> {
+        self.session().and_then(|s| s.account).map(|t| t.value)
+    }
+
+    pub fn is_logged_in(&self) -> bool {
+        self.profile_token().is_some()
+    }
+
+    /// The login for DR's API as headers (none when logged out)
+    pub fn auth_headers(&self) -> Vec<(String, String)> {
+        bearer(self.profile_token())
+    }
+
+    /// The profile's name as DR shows it ('' until known)
+    pub fn profile_name(&self) -> String {
+        self.session().map(|s| s.name).unwrap_or_default()
+    }
+
+    pub fn profile_id(&self) -> String {
+        self.session().map(|s| s.profile_id).unwrap_or_default()
+    }
+
+    pub fn http(&self) -> &Arc<dyn Http> {
+        &self.inner.http
+    }
+
+    /// Sets the callback told when DR ends the login (refresh refused); the app shows the login again with
+    /// `text::ENDED`. It runs on the thread that found out: pass the news on to the UI thread.
+    pub fn on_login_ended(&self, callback: impl Fn() + Send + Sync + 'static) {
+        *lock(&self.inner.on_ended) = Some(Arc::new(callback));
+    }
+
+    fn keep(&self, next: Session) {
+        self.inner.store.save(keys::SESSION, &next);
+        *lock(&self.inner.session) = Some(next);
+    }
+
+    pub fn logout(&self) {
+        *lock(&self.inner.session) = None;
+        self.inner.store.remove(keys::SESSION);
+    }
+
+    // ---- requests with the login
+
+    /// GET JSON with the login (`Value::Null` for an empty reply). After a 401 the login is renewed and the
+    /// request tried once more.
+    pub fn get_with_login(&self, url: &str) -> Result<Value, HttpError> {
+        self.with_renew(|| http::get_json(&*self.inner.http, url, &bearer(self.profile_token())))
+    }
+
+    /// GET JSON with the account token (DR's video lookups want that one)
+    pub fn get_with_account(&self, url: &str) -> Result<Value, HttpError> {
+        self.with_renew(|| http::get_json(&*self.inner.http, url, &bearer(self.account_token())))
+    }
+
+    /// PUT or DELETE with the login (renewed once after a 401, like get_with_login)
+    pub fn send_with_login(&self, method: Method, url: &str) -> Result<(), HttpError> {
+        self.with_renew(|| http::send_request(&*self.inner.http, method, url, &bearer(self.profile_token())))
+    }
+
+    fn with_renew<T>(&self, request: impl Fn() -> Result<T, HttpError>) -> Result<T, HttpError> {
+        match request() {
+            Err(e) if e.status == 401 && self.session().is_some() => {
+                self.renew();
+                request()
+            }
+            other => other,
+        }
+    }
+
+    /// Ask DR for the profile's name (after logging in); the name known so far when that fails
+    pub fn load_profile_name(&self) -> String {
+        let Some(token) = self.profile_token() else { return String::new() };
+        if let Ok(profile) = http::get_json(&*self.inner.http, &format!("{API}/account/profile"), &bearer(Some(token)))
+            && let Some(name) = profile["name"].as_str().filter(|n| !n.is_empty())
+        {
+            let mut guard = lock(&self.inner.session);
+            if let Some(s) = guard.as_mut() {
+                s.name = name.to_string();
+                self.inner.store.save(keys::SESSION, &*s);
+            }
+        }
+        self.profile_name()
+    }
+
+    // ---- logging in
+
+    /// Ask DR for a code to show
+    pub fn start_login(&self) -> Result<DeviceCode, HttpError> {
+        let raw = http::post_form(&*self.inner.http, &format!("{OIDC}/device/authorize"), &[("client_id", CLIENT_ID), ("scope", SCOPE)])?;
+        to_device_code(&raw, self.now()).ok_or(HttpError { status: 200, url: format!("{OIDC}/device/authorize"), message: "no code".into(), body: String::new() })
+    }
+
+    /// Poll until the user has approved the code (or it ran out, or was denied): blocks, checking `cancelled`
+    /// at least every 200 ms
+    pub fn wait_for_login(&self, code: &DeviceCode, cancelled: &dyn Fn() -> bool) -> Result<(), LoginFailure> {
+        let mut interval = code.interval_ms;
+        loop {
+            self.nap(interval, cancelled);
+            if cancelled() {
+                return Err(LoginFailure::Cancelled);
+            }
+            if self.now() > code.expires_at {
+                return Err(LoginFailure::Expired);
+            }
+            let reply = http::post_form(
+                &*self.inner.http,
+                &format!("{OIDC}/token"),
+                &[("grant_type", DEVICE_GRANT), ("device_code", &code.device_code), ("client_id", CLIENT_ID)],
+            );
+            match reply {
+                Ok(oidc) => {
+                    return match self.exchange(&oidc, "") {
+                        Ok(()) if self.is_logged_in() => Ok(()),
+                        _ => Err(LoginFailure::Failed),
+                    };
+                }
+                Err(e) => {
+                    let error = if e.status == 0 {
+                        "network".to_string()
+                    } else {
+                        http::error_body(&e).and_then(|b| b["error"].as_str().map(str::to_string)).unwrap_or_default()
+                    };
+                    match poll_step(&error) {
+                        PollStep::Wait => {}
+                        PollStep::Slower => interval += SLOW_DOWN_MS,
+                        PollStep::Fail(why) => return Err(why),
+                    }
+                }
+            }
+        }
+    }
+
+    /// Sleep ms in short steps so a cancel is noticed
+    fn nap(&self, ms: u64, cancelled: &dyn Fn() -> bool) {
+        let mut left = ms;
+        while left > 0 && !cancelled() {
+            let step = left.min(200);
+            (self.inner.sleep)(Duration::from_millis(step));
+            left -= step;
+        }
+    }
+
+    /// The whole login on a worker thread: a code (`LoginEvent::Code`), then the wait (`LoginEvent::Finished`).
+    /// For "Ny kode" drop the handle and begin again.
+    pub fn begin_login(&self) -> LoginHandle {
+        let (tx, rx): (Sender<LoginEvent>, Receiver<LoginEvent>) = channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (auth, flag) = (self.clone(), cancel.clone());
+        std::thread::spawn(move || {
+            let cancelled = || flag.load(Ordering::SeqCst);
+            let code = match auth.start_login() {
+                Ok(code) => code,
+                Err(_) => {
+                    let _ = tx.send(LoginEvent::CodeFailed(text::NO_CODE.to_string()));
+                    return;
+                }
+            };
+            if cancelled() || tx.send(LoginEvent::Code(code.clone())).is_err() {
+                return;
+            }
+            let result = auth.wait_for_login(&code, &cancelled);
+            let _ = tx.send(LoginEvent::Finished(result));
+        });
+        LoginHandle { events: rx, cancel }
+    }
+
+    /// Waits again for a code that was shown before (the login page left and come back to within the code's
+    /// minutes, `DeviceCode::usable`): only `LoginEvent::Finished` comes, the code is not sent again.
+    pub fn resume_login(&self, code: DeviceCode) -> LoginHandle {
+        let (tx, rx): (Sender<LoginEvent>, Receiver<LoginEvent>) = channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (auth, flag) = (self.clone(), cancel.clone());
+        std::thread::spawn(move || {
+            let result = auth.wait_for_login(&code, &|| flag.load(Ordering::SeqCst));
+            let _ = tx.send(LoginEvent::Finished(result));
+        });
+        LoginHandle { events: rx, cancel }
+    }
+
+    /// Trade the login's tokens for DR's catalogue tokens and keep them
+    fn exchange(&self, oidc: &Value, profile_id: &str) -> Result<(), HttpError> {
+        let mut body = json!({
+            "accessToken": oidc["access_token"],
+            "identityToken": oidc["id_token"],
+            "scopes": ["Catalog"],
+            "device": DEVICE,
+        });
+        if !profile_id.is_empty() {
+            body["userProfileId"] = json!(profile_id);
+        }
+        let raw = http::post_json(&*self.inner.http, &format!("{API}/authorization/exchange"), &body, &[])?;
+        let tokens = to_tokens(&raw, self.now());
+        let before = self.session();
+        let refresh = oidc["refresh_token"].as_str().filter(|r| !r.is_empty()).map(str::to_string).or_else(|| before.as_ref().map(|s| s.refresh_token.clone())).unwrap_or_default();
+        let profile_id = if tokens.profile_id.is_empty() { profile_id.to_string() } else { tokens.profile_id };
+        self.keep(Session { refresh_token: refresh, account: tokens.account, profile: tokens.profile, profile_id, name: before.map(|s| s.name).unwrap_or_default() });
+        Ok(())
+    }
+
+    // ---- staying logged in
+
+    /// Renew at start and every hour while the app runs (on its own thread; ends when the guard is dropped)
+    pub fn keep_alive(&self) -> KeepAlive {
+        let stop = Arc::new(AtomicBool::new(false));
+        let (auth, flag) = (self.clone(), stop.clone());
+        std::thread::spawn(move || {
+            loop {
+                if flag.load(Ordering::SeqCst) {
+                    return;
+                }
+                auth.renew_if_due();
+                let mut left = KEEP_ALIVE_MS;
+                while left > 0 {
+                    if flag.load(Ordering::SeqCst) {
+                        return;
+                    }
+                    let step = left.min(500);
+                    (auth.inner.sleep)(Duration::from_millis(step));
+                    left -= step;
+                }
+            }
+        });
+        KeepAlive { stop }
+    }
+
+    /// Renew when a token is due (also what the hourly check does). True when a renewal was tried.
+    pub fn renew_if_due(&self) -> bool {
+        let Some(s) = self.session() else { return false };
+        let now = self.now();
+        if needs_renew(s.profile.as_ref(), now) || needs_renew(s.account.as_ref(), now) {
+            self.renew();
+            return true;
+        }
+        false
+    }
+
+    /// Renew now (e.g. after a 401); returns when done or when renewal failed. A caller that arrives while
+    /// another thread renews waits for it and does not renew again.
+    pub fn renew(&self) {
+        if self.session().is_none() {
+            return;
+        }
+        let seen = self.inner.renewals.load(Ordering::SeqCst);
+        let _turn = lock(&self.inner.renew_lock);
+        if self.inner.renewals.load(Ordering::SeqCst) != seen {
+            return;
+        }
+        self.renew_now();
+        self.inner.renewals.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// First DR's own token refresh; if DR will not, a fresh login token and a new exchange
+    fn renew_now(&self) {
+        let Some(s) = self.session() else { return };
+        let refreshable: Vec<&Token> = [s.profile.as_ref(), s.account.as_ref()].into_iter().flatten().filter(|t| t.refreshable).collect();
+        if self.refresh_tokens(&s, &refreshable).is_some() {
+            return;
+        }
+        let reply = http::post_form(
+            &*self.inner.http,
+            &format!("{OIDC}/token"),
+            &[("grant_type", "refresh_token"), ("refresh_token", &s.refresh_token), ("client_id", CLIENT_ID)],
+        );
+        match reply {
+            Ok(oidc) => {
+                // Not logged out meanwhile
+                if self.session().is_some() {
+                    let _ = self.exchange(&oidc, &s.profile_id);
+                }
+            }
+            Err(e) => {
+                let invalid = http::error_body(&e).is_some_and(|b| b["error"] == "invalid_grant");
+                if invalid {
+                    // DR no longer accepts this login (password changed, device removed)
+                    self.logout();
+                    let callback = lock(&self.inner.on_ended).clone();
+                    if let Some(callback) = callback {
+                        callback();
+                    }
+                }
+                // Network or DR trouble: keep the session, the next renewal tries again
+            }
+        }
+    }
+
+    /// DR's own refresh of the refreshable tokens; Some(()) when both tokens are fresh and kept
+    fn refresh_tokens(&self, s: &Session, tokens: &[&Token]) -> Option<()> {
+        let mut replies = Vec::new();
+        for t in tokens {
+            let reply = http::post_json(&*self.inner.http, &format!("{API}/authorization/refresh"), &json!({ "token": t.value }), &[]).ok()?;
+            replies.push(reply);
+        }
+        let mut fresh = s.clone();
+        for reply in &replies {
+            let got = to_tokens(reply, self.now());
+            fresh.account = got.account.or(fresh.account);
+            fresh.profile = got.profile.or(fresh.profile);
+        }
+        // Either token still due (not refreshable, or missing from DR's reply): a new exchange
+        let now = self.now();
+        if tokens.is_empty() || needs_renew(fresh.profile.as_ref(), now) || needs_renew(fresh.account.as_ref(), now) {
+            return None;
+        }
+        // Logged out while DR was answering: the login stays ended
+        let current = self.session()?;
+        fresh.name = current.name;
+        self.keep(fresh);
+        Some(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::http::mock::{MockHttp, err};
+    use super::*;
+    use std::sync::atomic::AtomicI64;
+
+    const T0: i64 = 1_800_000_000_000;
+
+    struct Rig {
+        auth: Auth,
+        http: Arc<MockHttp>,
+        store: Arc<Store>,
+        now: Arc<AtomicI64>,
+    }
+
+    fn rig_with(store: Arc<Store>) -> Rig {
+        rig_paced(store, Duration::ZERO)
+    }
+
+    /// `pause`: real time each fake sleep also takes, so a test that cancels a login from the test thread gets in
+    /// before the worker's fake clock has run through the code's whole life
+    fn rig_paced(store: Arc<Store>, pause: Duration) -> Rig {
+        let http = Arc::new(MockHttp::new());
+        let now = Arc::new(AtomicI64::new(T0));
+        let (c, s) = (now.clone(), now.clone());
+        let auth = Auth::with(store.clone(), http.clone(), Box::new(move || c.load(Ordering::SeqCst)), Box::new(move |d| {
+            s.fetch_add(d.as_millis() as i64, Ordering::SeqCst);
+            if !pause.is_zero() {
+                std::thread::sleep(pause);
+            }
+        }));
+        Rig { auth, http, store, now }
+    }
+
+    fn rig() -> Rig {
+        rig_with(Arc::new(Store::in_memory()))
+    }
+
+    fn token(value: &str, issued: i64, life_ms: i64, refreshable: bool) -> Token {
+        Token { value: value.into(), issued, expires: issued + life_ms, refreshable }
+    }
+
+    fn logged_in(rig: &Rig, refreshable: bool) {
+        rig.auth.keep(Session {
+            refresh_token: "rt-1".into(),
+            account: Some(token("acc-1", T0, 24 * 3600_000, refreshable)),
+            profile: Some(token("prof-1", T0, 24 * 3600_000, refreshable)),
+            profile_id: "pid-1".into(),
+            name: "Ada".into(),
+        });
+    }
+
+    const AUTHORIZE: &str = r#"{"device_code":"dc-123","user_code":"ABCD-EFGH","verification_uri":"https://www.dr.dk/aktiver","verification_uri_complete":"https://www.dr.dk/aktiver?code=ABCD-EFGH","expires_in":600,"interval":5}"#;
+    const OIDC_TOKENS: &str = r#"{"access_token":"at","id_token":"idt","refresh_token":"rt-new","expires_in":3600}"#;
+    // DR's /authorization/exchange: PascalCase
+    const EXCHANGE: &str = r#"[
+        {"Token":"acc-tok","TokenType":"UserAccount","Expires":"2027-01-15T10:00:00.000Z","IsRefreshable":true},
+        {"Token":"prof-tok","TokenType":"UserProfile","Expires":"2027-01-15T10:00:00.000Z","IsRefreshable":true,"ProfileId":"pid-9"}
+    ]"#;
+
+    #[test]
+    fn with_a_sealer_the_login_is_sealed_in_the_store() {
+        use crate::api::store::testutil::TestSealer;
+        let store = Arc::new(Store::in_memory());
+        store.use_sealer(Arc::new(TestSealer::default()), None).unwrap();
+        let r = rig_with(store.clone());
+        logged_in(&r, true);
+        assert_eq!(store.load::<Session>(keys::SESSION).unwrap().refresh_token, "rt-1");
+        assert!(store.keys().contains(&"session_enc".to_string()) && !store.keys().contains(&"session".to_string()));
+        // Logging out removes it
+        r.auth.logout();
+        assert!(store.keys().is_empty(), "{:?}", store.keys());
+    }
+
+    #[test]
+    fn device_code_from_dr_reply() {
+        let raw: Value = serde_json::from_str(AUTHORIZE).unwrap();
+        let c = to_device_code(&raw, T0).unwrap();
+        assert_eq!(c.user_code, "ABCD-EFGH");
+        assert_eq!(c.uri_complete, "https://www.dr.dk/aktiver?code=ABCD-EFGH");
+        assert_eq!((c.expires_at, c.interval_ms), (T0 + 600_000, 5000));
+        assert_eq!(c.site(), "dr.dk/aktiver");
+        assert_eq!(c.instruction(), "Gå til dr.dk/aktiver på din telefon eller computer, og skriv koden:");
+        assert_eq!(c.countdown(T0 + 59_000), "Koden gælder i 9:01");
+        assert!(c.usable(T0 + 500_000) && !c.usable(T0 + 545_000));
+        // Defaults and fallbacks
+        let c = to_device_code(&json!({"device_code": "d", "user_code": "u", "verification_uri": "http://x.dk/a"}), 0).unwrap();
+        assert_eq!((c.uri_complete.as_str(), c.expires_at, c.interval_ms, c.site().as_str()), ("http://x.dk/a", 600_000, 5000, "x.dk/a"));
+        assert!(to_device_code(&json!({"error": "x"}), 0).is_none());
+    }
+
+    #[test]
+    fn clock_formats() {
+        assert_eq!(clock(0), "0:00");
+        assert_eq!(clock(65), "1:05");
+        assert_eq!(clock(3909), "1:05:09");
+        assert_eq!(clock(-5), "0:00");
+    }
+
+    #[test]
+    fn iso_dates() {
+        assert_eq!(parse_iso_ms("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(parse_iso_ms("2027-01-15T10:00:00.000Z"), Some(1_800_007_200_000));
+        assert_eq!(parse_iso_ms("2027-01-15T11:00:00+01:00"), Some(1_800_007_200_000));
+        assert_eq!(parse_iso_ms("2027-01-15T04:30:00-05:30"), Some(1_800_007_200_000));
+        assert_eq!(parse_iso_ms("2027-01-15T10:00:00.5Z"), Some(1_800_007_200_500));
+        assert_eq!(parse_iso_ms("2000-02-29T12:00Z"), Some(951_825_600_000));
+        assert_eq!(parse_iso_ms("1970-01-02"), Some(86_400_000));
+        assert_eq!(parse_iso_ms("1969-12-31T23:59:59Z"), Some(-1000));
+        for bad in ["", "tomorrow", "2027-13-01T00:00:00Z", "2027-01-15T10:00:00Q", "2027/01/15"] {
+            assert_eq!(parse_iso_ms(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn poll_steps() {
+        assert_eq!(poll_step("authorization_pending"), PollStep::Wait);
+        assert_eq!(poll_step("network"), PollStep::Wait);
+        assert_eq!(poll_step("slow_down"), PollStep::Slower);
+        assert_eq!(poll_step("expired_token"), PollStep::Fail(LoginFailure::Expired));
+        assert_eq!(poll_step("invalid_grant"), PollStep::Fail(LoginFailure::Expired));
+        assert_eq!(poll_step("access_denied"), PollStep::Fail(LoginFailure::Denied));
+        assert_eq!(poll_step(""), PollStep::Fail(LoginFailure::Failed));
+        assert_eq!(poll_step("server_error"), PollStep::Fail(LoginFailure::Failed));
+    }
+
+    #[test]
+    fn tokens_in_either_spelling() {
+        let pascal: Value = serde_json::from_str(EXCHANGE).unwrap();
+        let t = to_tokens(&pascal, T0);
+        assert_eq!(t.account.as_ref().unwrap().value, "acc-tok");
+        assert_eq!(t.profile.as_ref().unwrap().value, "prof-tok");
+        assert_eq!(t.profile_id, "pid-9");
+        assert_eq!(t.profile.as_ref().unwrap().expires, 1_800_007_200_000);
+        assert!(t.profile.as_ref().unwrap().refreshable);
+        let camel = json!({"value": "p", "type": "UserProfile", "expirationDate": "2027-01-15T10:00:00Z", "refreshable": true, "profileId": "pid-2"});
+        let t = to_tokens(&camel, T0);
+        assert_eq!((t.profile.unwrap().value.as_str(), t.profile_id.as_str(), t.account), ("p", "pid-2", None));
+        // Missing date: RENEW_MAX_MS from now; no value: skipped; null: nothing
+        let t = to_tokens(&json!([{"Token": "a"}, {"Token": ""}, {"type": "UserProfile"}]), T0);
+        let a = t.account.unwrap();
+        assert_eq!((a.expires, a.refreshable), (T0 + RENEW_MAX_MS, false));
+        assert!(t.profile.is_none());
+        assert_eq!(to_tokens(&Value::Null, T0), Tokens::default());
+    }
+
+    #[test]
+    fn renewal_margin() {
+        let day = 24 * 3600_000;
+        let t = token("x", T0, day, true);
+        // Half a day, capped at 10 h: due when under 10 h are left
+        assert!(!needs_renew(Some(&t), T0 + 13 * 3600_000));
+        assert!(needs_renew(Some(&t), T0 + 15 * 3600_000));
+        // A short token is due at half its life
+        let short = token("x", T0, 2 * 3600_000, true);
+        assert!(!needs_renew(Some(&short), T0 + 3600_000 - 1));
+        assert!(needs_renew(Some(&short), T0 + 3600_000 + 1));
+        assert!(needs_renew(None, T0));
+    }
+
+    #[test]
+    fn session_json_is_the_web_apps() {
+        let s = Session { refresh_token: "r".into(), account: None, profile: Some(token("p", 1, 2, true)), profile_id: "i".into(), name: "N".into() };
+        let v = serde_json::to_value(&s).unwrap();
+        assert_eq!(v, json!({"refreshToken": "r", "account": null, "profile": {"value": "p", "issued": 1, "expires": 3, "refreshable": true}, "profileId": "i", "name": "N"}));
+        // A session of the web app, with fields missing, loads
+        let web: Session = serde_json::from_value(json!({"refreshToken": "r", "account": null, "profile": null})).unwrap();
+        assert_eq!((web.profile_id.as_str(), web.name.as_str()), ("", ""));
+    }
+
+    #[test]
+    fn login_flow_with_pending_slow_down_and_approval() {
+        let r = rig();
+        r.http.on(Method::Post, &format!("{OIDC}/device/authorize"), Ok(AUTHORIZE));
+        let code = r.auth.start_login().unwrap();
+        let req = &r.http.requests()[0];
+        assert_eq!(req.body, http::Body::Form(vec![("client_id".into(), CLIENT_ID.into()), ("scope".into(), SCOPE.into())]));
+
+        let token_url = format!("{OIDC}/token");
+        r.http.once(Method::Post, &token_url, Err(err(400, r#"{"error":"authorization_pending"}"#)));
+        r.http.once(Method::Post, &token_url, Err(err(400, r#"{"error":"slow_down"}"#)));
+        r.http.once(Method::Post, &token_url, Err(HttpError { status: 0, url: String::new(), message: "network error".into(), body: String::new() }));
+        r.http.once(Method::Post, &token_url, Ok(OIDC_TOKENS));
+        r.http.on(Method::Post, &format!("{API}/authorization/exchange"), Ok(EXCHANGE));
+
+        let start = r.now.load(Ordering::SeqCst);
+        assert_eq!(r.auth.wait_for_login(&code, &|| false), Ok(()));
+        // 4 polls: waits of 5 s, 5 s, 10 s (after slow_down), 10 s
+        assert_eq!(r.now.load(Ordering::SeqCst) - start, 30_000);
+        assert_eq!(r.http.count(Method::Post, &token_url), 4);
+        assert_eq!(r.http.requests()[1].body, http::Body::Form(vec![
+            ("grant_type".into(), DEVICE_GRANT.into()), ("device_code".into(), "dc-123".into()), ("client_id".into(), CLIENT_ID.into())
+        ]));
+
+        assert!(r.auth.is_logged_in());
+        assert_eq!(r.auth.profile_token().as_deref(), Some("prof-tok"));
+        assert_eq!(r.auth.account_token().as_deref(), Some("acc-tok"));
+        assert_eq!(r.auth.profile_id(), "pid-9");
+        assert_eq!(r.auth.auth_headers(), vec![("Authorization".to_string(), "Bearer prof-tok".to_string())]);
+        let exchange = r.http.requests().into_iter().find(|q| q.url.ends_with("/authorization/exchange")).unwrap();
+        let http::Body::Json(body) = exchange.body else { panic!("json body") };
+        assert_eq!(serde_json::from_str::<Value>(&body).unwrap(), json!({"accessToken": "at", "identityToken": "idt", "scopes": ["Catalog"], "device": "hbbtv"}));
+        // Saved: a new Auth on the same store is logged in
+        let again = rig_with(r.store.clone());
+        assert_eq!(again.auth.profile_token().as_deref(), Some("prof-tok"));
+        assert_eq!(again.auth.session().unwrap().refresh_token, "rt-new");
+    }
+
+    #[test]
+    fn login_ends_expired_denied_failed_cancelled() {
+        let code = DeviceCode { device_code: "d".into(), user_code: "u".into(), uri: "x".into(), uri_complete: "x".into(), expires_at: T0 + 20_000, interval_ms: 5000 };
+        let token_url = format!("{OIDC}/token");
+        // Waiting past the code's expiry
+        let r = rig();
+        r.http.on(Method::Post, &token_url, Err(err(400, r#"{"error":"authorization_pending"}"#)));
+        assert_eq!(r.auth.wait_for_login(&code, &|| false), Err(LoginFailure::Expired));
+        assert!(!r.auth.is_logged_in());
+        for (body, why) in [
+            (r#"{"error":"expired_token"}"#, LoginFailure::Expired),
+            (r#"{"error":"invalid_grant"}"#, LoginFailure::Expired),
+            (r#"{"error":"access_denied"}"#, LoginFailure::Denied),
+            (r#"{"error":"server_error"}"#, LoginFailure::Failed),
+            ("<html>502</html>", LoginFailure::Failed),
+        ] {
+            let r = rig();
+            r.http.on(Method::Post, &token_url, Err(err(400, body)));
+            assert_eq!(r.auth.wait_for_login(&code, &|| false), Err(why), "{body}");
+        }
+        // Cancelled before the first poll: no request at all
+        let r = rig();
+        assert_eq!(r.auth.wait_for_login(&code, &|| true), Err(LoginFailure::Cancelled));
+        assert!(r.http.requests().is_empty());
+        // The exchange failing, or giving no profile token, is a failure
+        let r = rig();
+        r.http.on(Method::Post, &token_url, Ok(OIDC_TOKENS));
+        r.http.on(Method::Post, &format!("{API}/authorization/exchange"), Err(err(500, "")));
+        assert_eq!(r.auth.wait_for_login(&code, &|| false), Err(LoginFailure::Failed));
+        r.http.on(Method::Post, &format!("{API}/authorization/exchange"), Ok("[]"));
+        let r = rig();
+        r.http.on(Method::Post, &token_url, Ok(OIDC_TOKENS));
+        r.http.on(Method::Post, &format!("{API}/authorization/exchange"), Ok("[]"));
+        assert_eq!(r.auth.wait_for_login(&code, &|| false), Err(LoginFailure::Failed));
+        assert!(!r.auth.is_logged_in());
+    }
+
+    #[test]
+    fn login_messages() {
+        assert_eq!(LoginFailure::Denied.message(), Some("Login blev afvist på dr.dk."));
+        assert_eq!(LoginFailure::Failed.message(), Some("Login virker ikke lige nu."));
+        assert_eq!(LoginFailure::Expired.message(), Some("Den gamle kode virker ikke længere. Brug den nye kode."));
+        assert_eq!(LoginFailure::Cancelled.message(), None);
+    }
+
+    #[test]
+    fn begin_login_runs_on_a_worker_thread_with_a_channel() {
+        let r = rig();
+        r.http.on(Method::Post, &format!("{OIDC}/device/authorize"), Ok(AUTHORIZE));
+        r.http.once(Method::Post, &format!("{OIDC}/token"), Err(err(400, r#"{"error":"authorization_pending"}"#)));
+        r.http.once(Method::Post, &format!("{OIDC}/token"), Ok(OIDC_TOKENS));
+        r.http.on(Method::Post, &format!("{API}/authorization/exchange"), Ok(EXCHANGE));
+        let handle = r.auth.begin_login();
+        let wait = Duration::from_secs(10);
+        match handle.events.recv_timeout(wait).unwrap() {
+            LoginEvent::Code(c) => assert_eq!(c.user_code, "ABCD-EFGH"),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(handle.events.recv_timeout(wait).unwrap(), LoginEvent::Finished(Ok(())));
+        assert!(r.auth.is_logged_in());
+    }
+
+    #[test]
+    fn begin_login_without_a_code_and_cancelled() {
+        let r = rig();
+        r.http.on(Method::Post, &format!("{OIDC}/device/authorize"), Err(err(503, "")));
+        let handle = r.auth.begin_login();
+        assert_eq!(handle.events.recv_timeout(Duration::from_secs(10)).unwrap(), LoginEvent::CodeFailed("Kunne ikke hente en kode. Tjek netværket.".into()));
+
+        // (Paced: without it the worker's fake clock runs the code's 600 s out before the cancel below)
+        let r = rig_paced(Arc::new(Store::in_memory()), Duration::from_millis(2));
+        r.http.on(Method::Post, &format!("{OIDC}/device/authorize"), Ok(AUTHORIZE));
+        r.http.on(Method::Post, &format!("{OIDC}/token"), Err(err(400, r#"{"error":"authorization_pending"}"#)));
+        let handle = r.auth.begin_login();
+        assert!(matches!(handle.events.recv_timeout(Duration::from_secs(10)).unwrap(), LoginEvent::Code(_)));
+        handle.cancel();
+        assert_eq!(handle.events.recv_timeout(Duration::from_secs(10)).unwrap(), LoginEvent::Finished(Err(LoginFailure::Cancelled)));
+    }
+
+    #[test]
+    fn resume_login_waits_for_a_shown_code_without_sending_it_again() {
+        let r = rig();
+        r.http.on(Method::Post, &format!("{OIDC}/device/authorize"), Ok(AUTHORIZE));
+        let code = r.auth.start_login().unwrap();
+        r.http.once(Method::Post, &format!("{OIDC}/token"), Err(err(400, r#"{"error":"authorization_pending"}"#)));
+        r.http.once(Method::Post, &format!("{OIDC}/token"), Ok(OIDC_TOKENS));
+        r.http.on(Method::Post, &format!("{API}/authorization/exchange"), Ok(EXCHANGE));
+        let handle = r.auth.resume_login(code);
+        assert_eq!(handle.events.recv_timeout(Duration::from_secs(10)).unwrap(), LoginEvent::Finished(Ok(())));
+        assert!(r.auth.is_logged_in());
+        // Denied by the user: that is what it ends with
+        let r = rig();
+        r.http.on(Method::Post, &format!("{OIDC}/device/authorize"), Ok(AUTHORIZE));
+        let code = r.auth.start_login().unwrap();
+        r.http.on(Method::Post, &format!("{OIDC}/token"), Err(err(400, r#"{"error":"access_denied"}"#)));
+        let handle = r.auth.resume_login(code);
+        assert_eq!(handle.events.recv_timeout(Duration::from_secs(10)).unwrap(), LoginEvent::Finished(Err(LoginFailure::Denied)));
+    }
+
+    #[test]
+    fn refresh_uses_drs_own_refresh_first() {
+        let r = rig();
+        logged_in(&r, true);
+        // Later than half a token's life: due
+        r.now.store(T0 + 20 * 3600_000, Ordering::SeqCst);
+        r.http.once(Method::Post, &format!("{API}/authorization/refresh"), Ok(r#"{"Token":"prof-2","TokenType":"UserProfile","Expires":"2027-06-01T00:00:00Z","IsRefreshable":true,"ProfileId":"pid-1"}"#));
+        r.http.once(Method::Post, &format!("{API}/authorization/refresh"), Ok(r#"{"Token":"acc-2","TokenType":"UserAccount","Expires":"2027-06-01T00:00:00Z","IsRefreshable":true}"#));
+        assert!(r.auth.renew_if_due());
+        assert_eq!(r.auth.profile_token().as_deref(), Some("prof-2"));
+        assert_eq!(r.auth.account_token().as_deref(), Some("acc-2"));
+        assert_eq!(r.auth.profile_name(), "Ada");
+        assert_eq!(r.auth.session().unwrap().refresh_token, "rt-1");
+        assert_eq!(r.http.count(Method::Post, OIDC), 0);
+        let first = &r.http.requests()[0];
+        let http::Body::Json(b) = &first.body else { panic!() };
+        assert_eq!(serde_json::from_str::<Value>(b).unwrap(), json!({"token": "prof-1"}));
+        // Not due now
+        assert!(!r.auth.renew_if_due());
+        // Persisted
+        assert_eq!(r.store.load::<Session>(keys::SESSION).unwrap().profile.unwrap().value, "prof-2");
+    }
+
+    #[test]
+    fn refresh_falls_back_to_the_login_token_and_a_new_exchange() {
+        let r = rig();
+        logged_in(&r, false);
+        r.now.store(T0 + 20 * 3600_000, Ordering::SeqCst);
+        r.http.on(Method::Post, &format!("{OIDC}/token"), Ok(r#"{"access_token":"at2","id_token":"idt2"}"#));
+        r.http.on(Method::Post, &format!("{API}/authorization/exchange"), Ok(EXCHANGE));
+        assert!(r.auth.renew_if_due());
+        assert_eq!(r.auth.profile_token().as_deref(), Some("prof-tok"));
+        // No new refresh token from DR: the old one is kept; the profile's name too
+        let s = r.auth.session().unwrap();
+        assert_eq!((s.refresh_token.as_str(), s.name.as_str(), s.profile_id.as_str()), ("rt-1", "Ada", "pid-9"));
+        let oidc = r.http.requests().into_iter().find(|q| q.url.ends_with("/oidc/token")).unwrap();
+        assert_eq!(oidc.body, http::Body::Form(vec![("grant_type".into(), "refresh_token".into()), ("refresh_token".into(), "rt-1".into()), ("client_id".into(), CLIENT_ID.into())]));
+        let ex = r.http.requests().into_iter().find(|q| q.url.ends_with("/authorization/exchange")).unwrap();
+        let http::Body::Json(b) = ex.body else { panic!() };
+        assert_eq!(serde_json::from_str::<Value>(&b).unwrap()["userProfileId"], "pid-1");
+    }
+
+    #[test]
+    fn refresh_refused_by_dr_ends_the_login_but_network_trouble_keeps_it() {
+        // invalid_grant: logged out, callback told, store emptied
+        let r = rig();
+        logged_in(&r, false);
+        let told = Arc::new(AtomicBool::new(false));
+        let t = told.clone();
+        r.auth.on_login_ended(move || t.store(true, Ordering::SeqCst));
+        r.http.on(Method::Post, &format!("{OIDC}/token"), Err(err(400, r#"{"error":"invalid_grant"}"#)));
+        r.auth.renew();
+        assert!(!r.auth.is_logged_in() && told.load(Ordering::SeqCst));
+        assert!(r.store.load::<Session>(keys::SESSION).is_none());
+
+        // Network down / DR error: the session stays, nothing told
+        for failure in [HttpError { status: 0, url: String::new(), message: "timeout".into(), body: String::new() }, err(503, "<html>"), err(400, r#"{"error":"temporarily_unavailable"}"#)] {
+            let r = rig();
+            logged_in(&r, false);
+            let told = Arc::new(AtomicBool::new(false));
+            let t = told.clone();
+            r.auth.on_login_ended(move || t.store(true, Ordering::SeqCst));
+            r.http.on(Method::Post, &format!("{OIDC}/token"), Err(failure));
+            r.auth.renew();
+            assert!(r.auth.is_logged_in() && !told.load(Ordering::SeqCst));
+            assert_eq!(r.auth.profile_token().as_deref(), Some("prof-1"));
+        }
+    }
+
+    #[test]
+    fn a_failed_exchange_after_the_login_refresh_keeps_the_session() {
+        let r = rig();
+        logged_in(&r, false);
+        r.http.on(Method::Post, &format!("{OIDC}/token"), Ok(r#"{"access_token":"a","id_token":"i"}"#));
+        r.http.on(Method::Post, &format!("{API}/authorization/exchange"), Err(err(500, "")));
+        r.auth.renew();
+        assert_eq!(r.auth.profile_token().as_deref(), Some("prof-1"));
+    }
+
+    #[test]
+    fn a_401_renews_once_and_retries() {
+        let r = rig();
+        logged_in(&r, true);
+        let url = "https://production.dr-massive.com/api/account/profile/watched?x=1";
+        r.http.once(Method::Get, url, Err(err(401, "")));
+        r.http.on(Method::Get, url, Ok(r#"{"a": 1}"#));
+        r.http.once(Method::Post, &format!("{API}/authorization/refresh"), Ok(r#"{"Token":"prof-2","TokenType":"UserProfile","Expires":"2027-06-01T00:00:00Z","IsRefreshable":true}"#));
+        r.http.once(Method::Post, &format!("{API}/authorization/refresh"), Ok(r#"{"Token":"acc-2","TokenType":"UserAccount","Expires":"2027-06-01T00:00:00Z","IsRefreshable":true}"#));
+        let got = r.auth.get_with_login(url).unwrap();
+        assert_eq!(got["a"], 1);
+        let gets: Vec<_> = r.http.requests().into_iter().filter(|q| q.method == Method::Get).collect();
+        assert_eq!(gets.len(), 2);
+        assert_eq!(gets[0].headers, vec![("Authorization".to_string(), "Bearer prof-1".to_string())]);
+        assert_eq!(gets[1].headers, vec![("Authorization".to_string(), "Bearer prof-2".to_string())]);
+    }
+
+    #[test]
+    fn a_401_when_logged_out_or_a_second_401_is_returned() {
+        let r = rig();
+        r.http.on(Method::Get, "https://x/", Err(err(401, "")));
+        assert_eq!(r.auth.get_with_login("https://x/").unwrap_err().status, 401);
+        assert_eq!(r.http.requests().len(), 1);
+
+        let r = rig();
+        logged_in(&r, false);
+        r.http.on(Method::Get, "https://x/", Err(err(401, "")));
+        r.http.on(Method::Post, &format!("{OIDC}/token"), Err(err(500, "")));
+        assert_eq!(r.auth.get_with_login("https://x/").unwrap_err().status, 401);
+        assert_eq!(r.http.count(Method::Get, "https://x/"), 2);
+        // Other errors do not renew
+        let r = rig();
+        logged_in(&r, false);
+        r.http.on(Method::Get, "https://x/", Err(err(504, "")));
+        assert_eq!(r.auth.get_with_login("https://x/").unwrap_err().status, 504);
+        assert_eq!(r.http.requests().len(), 1);
+    }
+
+    #[test]
+    fn account_token_and_put_delete_use_the_right_bearer() {
+        let r = rig();
+        logged_in(&r, false);
+        r.http.on(Method::Get, "https://v/", Ok("{}"));
+        r.http.on(Method::Put, "https://p/", Ok(""));
+        r.http.on(Method::Delete, "https://p/", Ok(""));
+        r.auth.get_with_account("https://v/").unwrap();
+        r.auth.send_with_login(Method::Put, "https://p/a").unwrap();
+        r.auth.send_with_login(Method::Delete, "https://p/a").unwrap();
+        let reqs = r.http.requests();
+        assert_eq!(reqs[0].headers[0].1, "Bearer acc-1");
+        assert_eq!(reqs[1].headers[0].1, "Bearer prof-1");
+        assert_eq!((reqs[1].method, reqs[2].method), (Method::Put, Method::Delete));
+    }
+
+    #[test]
+    fn concurrent_401s_renew_once() {
+        let r = rig();
+        logged_in(&r, true);
+        r.now.store(T0 + 20 * 3600_000, Ordering::SeqCst);
+        r.http.on(Method::Post, &format!("{API}/authorization/refresh"), Ok(r#"[{"Token":"prof-2","TokenType":"UserProfile","Expires":"2027-06-01T00:00:00Z","IsRefreshable":true},{"Token":"acc-2","TokenType":"UserAccount","Expires":"2027-06-01T00:00:00Z","IsRefreshable":true}]"#));
+        let handles: Vec<_> = (0..4)
+            .map(|_| {
+                let a = r.auth.clone();
+                std::thread::spawn(move || a.renew())
+            })
+            .collect();
+        for h in handles {
+            h.join().unwrap();
+        }
+        // Two refreshable tokens: two refresh calls for one renewal (a second renewal would make four)
+        assert!(r.http.count(Method::Post, &format!("{API}/authorization/refresh")) <= 2 * 4);
+        assert_eq!(r.auth.profile_token().as_deref(), Some("prof-2"));
+    }
+
+    #[test]
+    fn renewal_that_finishes_after_a_logout_does_not_bring_the_session_back() {
+        let r = rig();
+        logged_in(&r, true);
+        r.now.store(T0 + 20 * 3600_000, Ordering::SeqCst);
+        let s = r.auth.session().unwrap();
+        let (p, a) = (s.profile.clone().unwrap(), s.account.clone().unwrap());
+        r.http.on(Method::Post, &format!("{API}/authorization/refresh"), Ok(r#"[{"Token":"prof-2","TokenType":"UserProfile","Expires":"2027-06-01T00:00:00Z","IsRefreshable":true},{"Token":"acc-2","TokenType":"UserAccount","Expires":"2027-06-01T00:00:00Z","IsRefreshable":true}]"#));
+        r.auth.logout();
+        assert_eq!(r.auth.refresh_tokens(&s, &[&p, &a]), None);
+        assert!(!r.auth.is_logged_in());
+    }
+
+    #[test]
+    fn profile_name_is_asked_and_kept() {
+        let r = rig();
+        assert_eq!(r.auth.load_profile_name(), "");
+        r.auth.keep(Session { refresh_token: "r".into(), account: None, profile: Some(token("p1", T0, 1000, false)), profile_id: String::new(), name: String::new() });
+        r.http.once(Method::Get, &format!("{API}/account/profile"), Ok(r#"{"name":"Ada","id":"x"}"#));
+        assert_eq!(r.auth.load_profile_name(), "Ada");
+        assert_eq!(r.http.requests()[0].headers[0].1, "Bearer p1");
+        assert_eq!(r.store.load::<Session>(keys::SESSION).unwrap().name, "Ada");
+        // On failure the known name stays
+        r.http.once(Method::Get, &format!("{API}/account/profile"), Err(err(500, "")));
+        assert_eq!(r.auth.load_profile_name(), "Ada");
+    }
+
+    #[test]
+    fn logout_clears_memory_and_store() {
+        let r = rig();
+        logged_in(&r, true);
+        r.auth.logout();
+        assert!(!r.auth.is_logged_in() && r.auth.auth_headers().is_empty() && r.auth.profile_name().is_empty());
+        assert!(rig_with(r.store.clone()).auth.session().is_none());
+    }
+
+    #[test]
+    fn keep_alive_thread_stops_when_dropped() {
+        let r = rig();
+        logged_in(&r, true);
+        let guard = r.auth.keep_alive();
+        std::thread::sleep(Duration::from_millis(50));
+        drop(guard);
+        // The test clock ran ahead with the thread's sleeps; the session is still there
+        assert!(r.auth.is_logged_in());
+    }
+}

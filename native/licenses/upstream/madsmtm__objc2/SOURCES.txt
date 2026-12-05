@@ -1,0 +1,5 @@
+Fetched by scripts/licenses.ts fetch-missing for objc2 0.6.5:
+LICENSE.md  https://raw.githubusercontent.com/madsmtm/objc2/HEAD/LICENSE.md
+LICENSE-MIT.txt  https://raw.githubusercontent.com/madsmtm/objc2/HEAD/LICENSE-MIT.txt
+LICENSE-APACHE.txt  https://raw.githubusercontent.com/madsmtm/objc2/HEAD/LICENSE-APACHE.txt
+LICENSE-ZLIB.txt  https://raw.githubusercontent.com/madsmtm/objc2/HEAD/LICENSE-ZLIB.txt

@@ -1,0 +1,52 @@
+---
+source: core/tests/snapshots.rs
+expression: "(&v, hls::pick(&v, 720))"
+---
+(
+    [
+        Variant {
+            url: "https://cdn-20.example.invalid/dk/encrypted/none/b2/0000000000000000000000b2/00000000002/stream_fmp4/Testfilm_TEST-0002_FullHD_16x9_VideoMain_video_500.m3u8?aka_me_session_id=TOKEN&aka_media_format_type=hls",
+            bandwidth: 717986,
+            width: 640,
+            height: 360,
+            frame_rate: 25.0,
+        },
+        Variant {
+            url: "https://cdn-20.example.invalid/dk/encrypted/none/b2/0000000000000000000000b2/00000000002/stream_fmp4/Testfilm_TEST-0002_FullHD_16x9_VideoMain_video_1100.m3u8?aka_me_session_id=TOKEN&aka_media_format_type=hls",
+            bandwidth: 1401147,
+            width: 852,
+            height: 480,
+            frame_rate: 25.0,
+        },
+        Variant {
+            url: "https://cdn-20.example.invalid/dk/encrypted/none/b2/0000000000000000000000b2/00000000002/stream_fmp4/Testfilm_TEST-0002_FullHD_16x9_VideoMain_video_2000.m3u8?aka_me_session_id=TOKEN&aka_media_format_type=hls",
+            bandwidth: 2505449,
+            width: 960,
+            height: 540,
+            frame_rate: 25.0,
+        },
+        Variant {
+            url: "https://cdn-20.example.invalid/dk/encrypted/none/b2/0000000000000000000000b2/00000000002/stream_fmp4/Testfilm_TEST-0002_FullHD_16x9_VideoMain_video_3500.m3u8?aka_me_session_id=TOKEN&aka_media_format_type=hls",
+            bandwidth: 4203338,
+            width: 1280,
+            height: 720,
+            frame_rate: 25.0,
+        },
+        Variant {
+            url: "https://cdn-20.example.invalid/dk/encrypted/none/b2/0000000000000000000000b2/00000000002/stream_fmp4/Testfilm_TEST-0002_FullHD_16x9_VideoMain_video_5500.m3u8?aka_me_session_id=TOKEN&aka_media_format_type=hls",
+            bandwidth: 6507680,
+            width: 1920,
+            height: 1080,
+            frame_rate: 25.0,
+        },
+    ],
+    Some(
+        Variant {
+            url: "https://cdn-20.example.invalid/dk/encrypted/none/b2/0000000000000000000000b2/00000000002/stream_fmp4/Testfilm_TEST-0002_FullHD_16x9_VideoMain_video_3500.m3u8?aka_me_session_id=TOKEN&aka_media_format_type=hls",
+            bandwidth: 4203338,
+            width: 1280,
+            height: 720,
+            frame_rate: 25.0,
+        },
+    ),
+)

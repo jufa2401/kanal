@@ -1,0 +1,46 @@
+---
+source: core/tests/snapshots.rs
+expression: "subtitles::parse_vtt(&fixture(\"subtitles_danish.vtt\"))"
+---
+[
+    Cue {
+        start: 18.56,
+        end: 21.52,
+        text: "test tekst linje opdigtet eksempel-",
+    },
+    Cue {
+        start: 21.64,
+        end: 26.56,
+        text: "- tests tekst linje opdigtet,\ntest tekst linje fiktiv.",
+    },
+    Cue {
+        start: 26.68,
+        end: 29.8,
+        text: "test tekst linje opdigtet det.",
+    },
+    Cue {
+        start: 29.92,
+        end: 34.68,
+        text: "test tekst linje opdigtet er\ntests tekst linje opdigtet.",
+    },
+    Cue {
+        start: 34.8,
+        end: 39.76,
+        text: "test tekst linje opdigtet eksempel,\ntest tekst linje teksten-",
+    },
+    Cue {
+        start: 39.88,
+        end: 42.84,
+        text: "- test tekst test\ntest tekst linje det.",
+    },
+    Cue {
+        start: 42.96,
+        end: 47.92,
+        text: "test tekst linje teksten\ntest tekst linje opdigtet det.",
+    },
+    Cue {
+        start: 48.04,
+        end: 52.8,
+        text: "test tekst\ntest tekst linje teksten.",
+    },
+]

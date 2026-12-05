@@ -1,0 +1,129 @@
+[package]
+name = "kanal"
+version = "0.9.0"
+edition = "2024"
+publish = false
+license = "GPL-3.0-only"
+authors = ["jufa2401"]
+repository = "https://github.com/jufa2401/kanal"
+description = "Kanal desktop app (GPUI) for macOS and Wayland Linux"
+
+[[bin]]
+name = "kanal"
+path = "src/main.rs"
+
+# Its own workspace: desktop/ never joins native/'s Cargo.lock or target dir.
+[workspace]
+
+# cargo-packager (`cargo install cargo-packager --locked`): packs the prebuilt release binary, compiles nothing.
+# macOS: `scripts/bundle.sh` (dist/Kanal.app, signed with KANAL_SIGNING_IDENTITY or ad hoc, zipped).
+# Linux: `cargo packager --release --formats deb,appimage` (TODO(linux): configured, never built). The version is
+# this file's [package] version.
+[package.metadata.packager]
+product-name = "Kanal"
+identifier = "dk.kanal.desktop"
+description = "Unofficial DR (DRTV) player for the desktop: live channels, programmes, guide and your own DR account"
+copyright = "Copyright (C) 2026 jufa2401. GPL-3.0-only. Based on Bolli DR by aktiwers."
+category = "Video"
+out-dir = "dist"
+icons = ["icons/AppIcon.icns", "icons/*x*.png"]
+# Into Contents/Resources on macOS: the GPL-3.0 text, the notices of every compiled-in library (generated: native/scripts/licenses.ts
+# desktop --write; bundle.sh checks they are current) and where the corresponding source is (SOURCE.txt, written by bundle.sh)
+resources = [
+    { src = "../LICENSE", target = "LICENSE" },
+    { src = "../THIRD-PARTY-NOTICES-desktop.txt", target = "THIRD-PARTY-NOTICES.txt" },
+    { src = "target/SOURCE.txt", target = "SOURCE.txt" },
+]
+
+[package.metadata.packager.macos]
+minimum-system-version = "12.0"
+# No signing-identity here: scripts/bundle.sh signs the bundle itself (KANAL_SIGNING_IDENTITY, else ad hoc)
+# Merged over cargo-packager's Info.plist (Danish first, the GPU switch)
+info-plist-path = "packaging/macos/Info.plist"
+
+[package.metadata.packager.deb]
+package-name = "kanal"
+section = "video"
+# StartupWMClass = the Wayland app_id, so the dock and Activities match the window to the launcher and its icon
+desktop-template = "packaging/linux/kanal.desktop"
+depends = [
+    "libwayland-client0",
+    "libxkbcommon0",
+    "libvulkan1",
+    "libfontconfig1",
+    "libfreetype6",
+    "libgstreamer1.0-0",
+    "libgstreamer-plugins-base1.0-0",
+    "gstreamer1.0-plugins-base",
+    "gstreamer1.0-plugins-good",
+    "gstreamer1.0-plugins-bad",
+    "gstreamer1.0-libav",
+]
+
+[package.metadata.packager.appimage]
+# GStreamer's plugins (hlsdemux2, the decoders) go in with the library, or the host's plugins meet our libgstreamer
+linuxdeploy-plugins = { gstreamer = "https://raw.githubusercontent.com/linuxdeploy/linuxdeploy-plugin-gstreamer/master/linuxdeploy-plugin-gstreamer.sh" }
+
+[features]
+# The scrub preview's H.264 decoder (docs/h264-variants.md in native/): OpenH264 compiled in from source for personal
+# builds (the default), or Cisco's own OpenH264 library, downloaded from Cisco when the user switches it on, for
+# builds handed to others (`scripts/remote-build.sh --dist` = `--no-default-features --features h264-cisco`; Cisco's
+# patent licence covers only its own binaries). Exactly one of the two.
+default = ["h264-source"]
+h264-source = ["kanal-core/h264-source"]
+h264-cisco = ["kanal-core/h264-cisco"]
+
+[dependencies]
+# GPUI via Longbridge's GPUI Kit (gpui-pre 0.3.15 + gpui-component 0.12). Default features are off on purpose:
+# the default set includes `x11`; without it the Linux platform builds Wayland only.
+gpui-kit = { version = "=0.12.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
+# DR's API, the screens' models, the store and the login, shared with the TV app. Without the decrypting HLS
+# proxy: AVPlayer (and hlsdemux2) play DR's AES-128 HLS themselves. `thumbs`: the scrub preview (its decoder: the
+# features above).
+kanal-core = { path = "../native/core", default-features = false, features = ["safe-storage", "thumbs"] }
+serde_json = "1"
+raw-window-handle = "0.6"
+futures = "0.3"
+dirs = "6"
+# The OS keychain (login keychain on macOS, the Secret Service on Linux over zbus, no libdbus): holds the key that
+# seals DR's login in store.json (src/secrets.rs)
+keyring = "4.2"
+
+[dev-dependencies]
+# Sample channels and schedules for the screens' tests
+kanal-core = { path = "../native/core", default-features = false, features = ["test-util", "safe-storage", "thumbs"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+objc2 = "0.6"
+block2 = "0.6"
+objc2-foundation = { version = "0.3", features = ["NSString", "NSURL", "NSGeometry", "NSArray", "NSValue", "NSKeyValueObserving", "NSDate", "NSError", "NSDictionary", "NSData", "NSObject"] }
+objc2-app-kit = { version = "0.3", features = ["NSView", "NSWindow", "NSResponder", "NSGraphics", "NSCursor", "NSImage", "NSApplication"] }
+# Picture in picture (AVPictureInPictureController on the player's AVPlayerLayer)
+objc2-av-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-av-foundation", "AVPictureInPictureController"] }
+# Media keys, AirPods and Control Center (MPRemoteCommandCenter), Now Playing (MPNowPlayingInfoCenter)
+objc2-media-player = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-app-kit", "objc2-core-foundation", "MPRemoteCommandCenter", "MPRemoteCommand", "MPRemoteCommandEvent", "MPNowPlayingInfoCenter", "MPMediaItem"] }
+objc2-quartz-core = { version = "0.3", features = ["CALayer", "CATransaction", "objc2-core-graphics"] }
+objc2-core-graphics = { version = "0.3", features = ["CGColor", "CGDirectDisplay", "CGDisplayConfiguration", "CGError"] }
+# The display's modes (a CFArray of CGDisplayMode) for matching the refresh rate to the video
+objc2-core-foundation = { version = "0.3", features = ["CFArray"] }
+objc2-av-foundation = { version = "0.3", features = ["AVPlayer", "AVPlayerItem", "AVPlayerLayer", "AVAsset", "AVPlayerItemTrack", "AVTime", "AVAssetResourceLoader", "AVAnimation", "AVMediaSelection", "AVMediaSelectionGroup", "AVMediaFormat", "objc2-quartz-core", "objc2-core-media"] }
+objc2-core-media = { version = "0.3", features = ["CMTime"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# AES-128 HLS through core's decrypting proxy (player::aes128_url): GStreamer's hlsdemux2 decrypts DR's clear init
+# section with the segment key and stalls
+kanal-core = { path = "../native/core", default-features = false, features = ["hlsproxy"] }
+gstreamer = "0.25"
+gstreamer-video = "0.25"
+# The same wayland-client/backend GPUI uses (client_system: C libwayland), to add the video holder subsurface
+wayland-client = "0.31"
+wayland-backend = { version = "0.3", features = ["client_system"] }
+libc = "0.2"
+# MPRIS (media keys, the desktop's media panel) over zbus, not libdbus
+souvlaki = { version = "0.9.3", default-features = false, features = ["use_zbus"] }
+# Keeps the display on while a video plays (org.freedesktop.ScreenSaver)
+keepawake = "0.6.1"
+
+[profile.release]
+strip = "debuginfo"

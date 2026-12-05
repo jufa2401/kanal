@@ -1,0 +1,45 @@
+[package]
+name = "kanal-tv"
+version = "0.11.0"
+edition = "2024"
+license = "GPL-3.0-only"
+description = "Kanal for LG webOS: an unofficial DR player on webosbrew's SDL3 (the TV's SDL2 as fallback) and the TV's media server (armv7)"
+authors = ["jufa2401"]
+repository = "https://github.com/jufa2401/kanal"
+
+[workspace]
+members = ["core"]
+
+[features]
+# h264-source: the scrub preview decodes with OpenH264 compiled in from source (personal builds). A distribution
+# build has no decoder (`--no-default-features --features sdl3`, `bun scripts/package.ts --dist`): Cisco's own ARM
+# Linux library, the only OpenH264 its patent licence covers, needs glibc 2.34 and webOS 5 has 2.28. The scrub then
+# shows the time only. docs/h264-variants.md
+default = ["sdl3", "h264-source"]
+h264-source = ["kanal-core/h264-source"]
+# webosbrew's SDL3 for webOS linked in statically (vendor/sdl3: build.rs fetches the pinned release with
+# scripts/fetch-sdl3.ts), text by fontdue on LG's fonts, JPEG/PNG by Rust decoders; the TV's SDL2 stays the fallback
+# when SDL3 does not start. docs/sdl3.md
+sdl3 = ["dep:fontdue", "dep:zune-jpeg", "dep:png"]
+# The TV's SDL2 only (a rollback build: `--no-default-features --features sdl2`; the SDL2 backend is always compiled,
+# so this feature only names the build)
+sdl2 = []
+
+[dependencies]
+kanal-core = { path = "core" }
+libloading = "0.8"
+serde_json = "1"
+fontdue = { version = "0.9.5", optional = true }
+zune-jpeg = { version = "0.5.15", optional = true }
+png = { version = "0.18.1", optional = true }
+
+[dev-dependencies]
+# safe-storage: its tests run with the workspace's (the TV binary itself builds without it)
+kanal-core = { path = "core", features = ["test-util", "safe-storage"] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

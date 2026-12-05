@@ -197,6 +197,7 @@ impl GstPlayer {
         // rendition into a subtitleoverlay and burns the same lines into the picture a second time
         playbin.set_property_from_str("flags", "video+audio+soft-volume+deinterlace+soft-colorbalance");
         let sink = gst::ElementFactory::make("waylandsink").build().map_err(|e| format!("waylandsink: {e}"))?;
+        tight_buffers_only(&sink);
         // Share GPUI's wl_display, so the holder surface is valid for the sink
         let ctx: gst::Context = unsafe { glib::translate::from_glib_full(gst_wl_display_handle_context_new(self.display)) };
         sink.set_context(&ctx);
@@ -366,6 +367,47 @@ impl Player for GstPlayer {
 impl Drop for GstPlayer {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+/// Makes the decoder hand waylandsink tightly packed frames (the caps' default strides and plane offsets).
+///
+/// waylandsink 1.28 offers `GstVideoMeta`, but when it wraps a frame as `wl_shm` (GNOME on NVIDIA refuses its
+/// linux-dmabuf) it describes the buffer with the *caps'* layout and ignores the frame's meta. avdec_h264 takes the
+/// offer and decodes with its own alignment (640x360 I420: Y stride 1024, U at 368640 instead of 640 and 230400),
+/// so the compositor read the chroma out of the luma's padding: green horizontal stripes. NVDEC's frames happen to be
+/// tight. Removing the meta from the sink's answer to the allocation query makes every decoder produce the default
+/// layout (avdec copies its frame out; one memcpy per frame). `KANAL_DEBUG_VIDEO_LAYOUT=1` logs each layout.
+fn tight_buffers_only(sink: &gst::Element) {
+    let Some(pad) = sink.static_pad("sink") else { return };
+    // PULL: after the sink has answered the query, before the decoder reads the answer
+    pad.add_probe(gst::PadProbeType::QUERY_DOWNSTREAM | gst::PadProbeType::PULL, |_, info| {
+        if let Some(gst::PadProbeData::Query(q)) = info.data.as_mut()
+            && let gst::QueryViewMut::Allocation(a) = q.view_mut()
+            && let Some(i) = a.find_allocation_meta::<gstreamer_video::VideoMeta>()
+        {
+            a.remove_nth_allocation_meta(i);
+        }
+        gst::PadProbeReturn::Ok
+    });
+    if std::env::var_os("KANAL_DEBUG_VIDEO_LAYOUT").is_some() {
+        let last = std::sync::Mutex::new(None);
+        pad.add_probe(gst::PadProbeType::BUFFER, move |pad, info| {
+            if let Some(buf) = info.buffer()
+                && let Some(info) = pad.current_caps().and_then(|c| gstreamer_video::VideoInfo::from_caps(&c).ok())
+            {
+                let layout = buf.meta::<gstreamer_video::VideoMeta>().map(|m| (m.stride().to_vec(), m.offset().to_vec()));
+                let key = (info.width(), info.height(), layout.clone());
+                let mut last = last.lock().unwrap_or_else(|e| e.into_inner());
+                if last.as_ref() != Some(&key) {
+                    let tight = (info.stride().to_vec(), info.offset().to_vec());
+                    let ok = layout.as_ref().is_none_or(|l| *l == tight);
+                    eprintln!("kanal: video buffers {}x{} {:?} size {} meta {layout:?} caps layout {tight:?} -> {}", info.width(), info.height(), info.format(), buf.size(), if ok { "tight" } else { "PADDED (wl_shm misreads it)" });
+                    *last = Some(key);
+                }
+            }
+            gst::PadProbeReturn::Ok
+        });
     }
 }
 

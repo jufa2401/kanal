@@ -194,13 +194,33 @@ after launch, % of one core:
 
 RSS is ~450 MB (macOS: ~130 MB; the NVIDIA Vulkan driver's mappings are most of the difference).
 
-- Decoders: `playbin3` autoplugs by rank. `GstPlayer::new` raises the rank of the hardware decoders that are
-  present (`nvh264dec`… NVDEC, `vah264dec`… VA-API); `avdec_h264` (software) is the fallback. `KANAL_HWDEC=0`
-  takes the hardware decoders out (rank NONE): nvh264dec's own rank (PRIMARY + 1) beats avdec's, so merely not
-  raising it kept NVDEC.
-  On the PC `nvh264dec` is picked (the `--stats` line says `decoder=nvh264dec`). There is no VA-API there
+- **GPU power: H.264 decodes in software by default on NVIDIA.** NVDEC's CUDA work holds the GPU in its P2 state
+  (memory at 6801 MHz, graphics at 1665 MHz) for the whole playback, while 3D load stays at 3-4 %. Measured
+  2026-12-05 on the PC (RTX 3060 Ti, 2560x1440 at 165 Hz, `nvidia-smi` every 1 s × 14, `top` % of one core):
+
+  | Run | Decoder | P-state | GPU W | GPU MHz | GPU util | app CPU | gnome-shell |
+  |---|---|---|---|---|---|---|---|
+  | nothing running | | P8 | 24.1 | 210 | 0 % | | |
+  | home page, idle | | P8 | 24.3 (before) / 24.9 (after) | 210 | 0 % | 0.1 | 0.2 |
+  | home page, wheel-scrolling 14 s | | P8 | 26.4 / 25.9 | 211 | 28 % | 22 | 4 |
+  | DR1 window 1280x720 | `nvh264dec` | P2 | 51.7 / 46.7 | 1665 | 3 % | 5 | 4.5 |
+  | DR1 full screen | `nvh264dec` | P2 | 50.6 / 47.0 | 1665 | 4 % | 4.7 | 4.2 |
+  | Live box | `nvh264dec` | P2 | 49.3 / 46.7 | 1665 | 4 % | 5 | 5 |
+  | DR1 window | `avdec_h264` | P8 | 23.8 | 210 | 13 % | 30.6 | 5.2 |
+  | DR1 full screen | `avdec_h264` | P8 | 25.0 | 210 | 22 % | 31.7 | 4.7 |
+  | Live box | `avdec_h264` | P8 | 24.0 | 210 | 15 % | 31.7 | 5.3 |
+
+  0 dropped frames in every run. GPUI is not the cost: with the OSD gone it commits 3 frames in 20 s against the
+  video's ~44 per second (`WAYLAND_DEBUG`), and the idle window is at 0 %. So `hw_rank` (gst.rs) takes `nvh264dec`
+  out by default; HEVC/AV1 NVDEC and VA-API (Intel/AMD) stay preferred. `KANAL_HWDEC=1`: NVDEC for H.264 too (the
+  old default); `KANAL_HWDEC=0`: no hardware decoder at all. A decoder not wanted gets rank NONE: nvh264dec's own
+  rank (PRIMARY + 1) beats avdec's, so merely not raising it kept NVDEC.
+- Decoders: `playbin3` autoplugs by rank; `GstPlayer::new` raises the wanted hardware decoders above libav
+  (`vah264dec`… VA-API, `nvh265dec`/`nvav1dec`, and `nvh264dec` with `KANAL_HWDEC=1`).
+  The `--stats` line names the decoder (`decoder=avdec_h264`, or `nvh264dec` with `KANAL_HWDEC=1`; the table
+  above this list was measured with NVDEC, the then default). There is no VA-API there
   (no nvidia-vaapi-driver), so no `vah264dec`.
-- Frames reach waylandsink as system-memory NV12 (NVDEC's output downloaded) and go to the compositor as shm:
+- Frames reach waylandsink as system-memory NV12 (avdec's, or NVDEC's output downloaded) and go to the compositor as shm:
   waylandsink first tries udmabuf → linux-dmabuf and GNOME/NVIDIA refuses it (`can't create linux-dmabuf buffer`,
   a dozen times at start, harmless). The copy is in the 4.5 % above; zero copy would need dmabuf from the decoder.
 - **AES-128 on demand goes through core's decrypting proxy (`hlsproxy`), as on the TV.** hlsdemux2 1.28.9

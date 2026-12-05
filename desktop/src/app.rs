@@ -22,6 +22,7 @@ use futures::channel::mpsc::{UnboundedReceiver, unbounded};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
+use crate::chrome;
 use crate::cli::Options;
 use crate::display::{self, FrameRate, RefreshMatch};
 use crate::lists::{self, ListJob};
@@ -108,6 +109,9 @@ pub struct KanalApp {
     last_mouse: Option<(f32, f32)>,
     /// The pointer is hidden over a full-screen player whose bar has gone (shown again by the next real move)
     cursor_hidden: bool,
+    /// Client-side decorations (`chrome`): the left button went down on the title bar's empty space; the next move
+    /// with it held moves the window (a plain click stays a click)
+    drag_armed: bool,
     /// The system's media keys and Now Playing
     media: MediaSession,
     /// The info panel in front of the screen (right-click, long press, the i key, MERE)
@@ -191,6 +195,7 @@ impl KanalApp {
             opts,
             last_mouse: None,
             cursor_hidden: false,
+            drag_armed: false,
             panel: None,
             list_jobs: Vec::new(),
             press: None,
@@ -878,6 +883,44 @@ impl KanalApp {
         }
     }
 
+    /// A press on the title bar's empty space, then a move with the button held: the compositor moves the window
+    fn drag_move(&mut self, ev: &MouseMoveEvent, window: &mut Window) {
+        if std::mem::take(&mut self.drag_armed) && ev.pressed_button == Some(MouseButton::Left) {
+            window.start_window_move();
+        }
+    }
+
+    /// Client-side decorations: the bar's empty space moves the window, a double click maximizes it, a right click
+    /// opens the window menu. Buttons on the bar mark their presses (`prevent_default`) and stay buttons.
+    fn title_bar<E: InteractiveElement + ParentElement + FluentBuilder>(&self, bar: E, buttons: bool, window: &Window, cx: &mut Context<Self>) -> E {
+        if chrome::client_decorated(window).is_none() || window.is_fullscreen() {
+            return bar;
+        }
+        let (start, end) = if buttons { (chrome::controls(window, cx, true), chrome::controls(window, cx, false)) } else { (None, None) };
+        bar.on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|app, ev: &MouseDownEvent, window, _| {
+                if window.default_prevented() {
+                    return;
+                }
+                if ev.click_count >= 2 {
+                    app.drag_armed = false;
+                    window.zoom_window();
+                } else {
+                    app.drag_armed = true;
+                }
+            }),
+        )
+        .on_mouse_down(MouseButton::Right, |ev, window, _| {
+            if !window.default_prevented() {
+                window.show_window_menu(ev.position);
+            }
+        })
+        .on_mouse_move(cx.listener(|app, ev: &MouseMoveEvent, window, _| app.drag_move(ev, window)))
+        .when_some(start, |d, c| d.child(div().absolute().left(px(16.0)).top_0().bottom_0().flex().items_center().child(c)))
+        .when_some(end, |d, c| d.child(div().absolute().right(px(16.0)).top_0().bottom_0().flex().items_center().child(c)))
+    }
+
     fn mouse_moved(&mut self, x: f32, y: f32, cx: &mut Context<Self>) {
         if !real_move(self.last_mouse, (x, y)) {
             return;
@@ -895,9 +938,10 @@ impl KanalApp {
 
     // ---- drawing
 
-    fn render_menu(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_menu(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let menu_focused = self.menu_focused;
-        div()
+        let bar = div().relative();
+        self.title_bar(bar, true, window, cx)
             .h(theme::MENU_H)
             .flex_none()
             .bg(theme::bg())
@@ -923,6 +967,7 @@ impl KanalApp {
                     .hover(|d| d.bg(theme::white(0.2)))
                     .cursor_pointer()
                     .child(s.label())
+                    .on_any_mouse_down(|_, window, _| window.prevent_default())
                     .on_click(cx.listener(move |app, _, window, cx| {
                         app.switch_section(s, window, cx);
                         app.menu_focused = true;
@@ -931,8 +976,9 @@ impl KanalApp {
             .into_any_element()
     }
 
-    fn render_back_bar(&self, cx: &mut Context<Self>) -> AnyElement {
-        div()
+    fn render_back_bar(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let bar = div().relative();
+        self.title_bar(bar, true, window, cx)
             .h(theme::MENU_H)
             .flex_none()
             .bg(theme::bg())
@@ -953,6 +999,7 @@ impl KanalApp {
                     .cursor_pointer()
                     .text_size(px(17.0))
                     .child(format!("‹ {}", self.section.label()))
+                    .on_any_mouse_down(|_, window, _| window.prevent_default())
                     .on_click(cx.listener(|app, _, window, cx| {
                         let a = app.back(window, cx);
                         app.act(a, window, cx);
@@ -983,10 +1030,19 @@ impl Render for KanalApp {
         let bar = if full {
             None
         } else if self.stack.is_empty() {
-            Some(self.render_menu(cx))
+            Some(self.render_menu(window, cx))
         } else {
-            Some(self.render_back_bar(cx))
+            Some(self.render_back_bar(window, cx))
         };
+        // Client-side decorations: a full-screen player in a window gets an invisible title strip at the top (its
+        // buttons show with the player's bar), and a window that is not maximized gets its resize edges
+        let decorated = chrome::client_decorated(window);
+        let strip = (full && decorated.is_some() && !window.is_fullscreen()).then(|| {
+            let shown = self.top().is_some_and(|s| s.controls_shown(self.mono()));
+            let strip = div().id("title-strip").absolute().top_0().left_0().right_0().h(px(32.0)).occlude();
+            self.title_bar(strip, shown, window, cx)
+        });
+        let edges = decorated.map(|t| chrome::resize_handles(window, t)).unwrap_or_default();
         let video_state = self.video.state();
         let body = {
             let top = match self.stack.last_mut() {
@@ -1007,9 +1063,11 @@ impl Render for KanalApp {
             .relative()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|app, ev: &KeyDownEvent, window, cx| app.on_key(ev, window, cx)))
-            .on_mouse_move(cx.listener(|app, ev: &MouseMoveEvent, _, cx| {
+            .on_mouse_move(cx.listener(|app, ev: &MouseMoveEvent, window, cx| {
+                app.drag_move(ev, window);
                 app.mouse_moved(f32::from(ev.position.x), f32::from(ev.position.y), cx)
             }))
+            .on_mouse_up(MouseButton::Left, cx.listener(|app, _, _, _| app.drag_armed = false))
             .text_color(theme::white(1.0))
             .flex()
             .flex_col()
@@ -1023,6 +1081,8 @@ impl Render for KanalApp {
                     ),
                 )
             })
+            .when_some(strip, |d, s| d.child(s))
+            .children(edges)
     }
 }
 

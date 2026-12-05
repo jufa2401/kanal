@@ -2,6 +2,7 @@
 //! screens' models, the store and the login).
 
 mod app;
+mod chrome;
 mod cli;
 mod codec;
 mod datadir;

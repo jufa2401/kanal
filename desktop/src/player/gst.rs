@@ -122,6 +122,15 @@ impl Holder {
         Ok(())
     }
 
+    /// Applies what waylandsink queued on the holder: `set_render_rectangle` moves the sink's area subsurface with
+    /// `wl_subsurface.set_position`, which is the *parent's* (the holder's) state and takes effect only when the
+    /// holder commits. Without this the video stayed at the holder's top left (the Live box drawn over the channel
+    /// list) until the window was next resized.
+    fn commit(&mut self) {
+        self.surface.commit();
+        self.flush();
+    }
+
     fn flush(&mut self) {
         let _ = self.queue.dispatch_pending(&mut WlState);
         let _ = self.conn.flush();
@@ -193,8 +202,8 @@ impl GstPlayer {
         let overlay = sink.dynamic_cast_ref::<gstreamer_video::VideoOverlay>().ok_or("waylandsink is not a VideoOverlay")?;
         // SAFETY: the holder outlives the pipeline (stop() runs before the holder drops)
         unsafe { overlay.set_window_handle(self.holder.ptr()) };
-        let r = self.rect.unwrap_or(self.window_rect);
-        let _ = overlay.set_render_rectangle(r.x.round() as i32, r.y.round() as i32, r.w.round() as i32, r.h.round() as i32);
+        let (x, y, w, h) = surface_rect(self.rect.unwrap_or(self.window_rect));
+        let _ = overlay.set_render_rectangle(x, y, w, h);
         playbin.set_property("video-sink", &sink);
         if let Ok(a) = std::env::var("KANAL_AUDIO_SINK") {
             // e.g. "fakesink sync=true" for a headless test without an audio server
@@ -217,6 +226,8 @@ impl Player for GstPlayer {
     fn load(&mut self, url: &str) -> Result<(), String> {
         self.stop();
         let (pipeline, sink) = self.make_pipeline(url)?;
+        // The render rectangle's position (see `Holder::commit`)
+        self.holder.commit();
         pipeline.set_state(gst::State::Playing).map_err(|e| format!("cannot play: {e}"))?;
         self.pipeline = Some(pipeline);
         self.sink = Some(sink);
@@ -304,9 +315,14 @@ impl Player for GstPlayer {
         if let Some(sink) = &self.sink
             && let Some(overlay) = sink.dynamic_cast_ref::<gstreamer_video::VideoOverlay>()
         {
-            // In the holder's (= the window's) coordinates
-            let _ = overlay.set_render_rectangle(r.x.round() as i32, r.y.round() as i32, r.w.round() as i32, r.h.round() as i32);
+            // In the holder's (= the window's) surface coordinates, which are GPUI's logical pixels at any scale
+            let (x, y, w, h) = surface_rect(r);
+            if std::env::var_os("KANAL_DEBUG_VIDEO_RECT").is_some() {
+                eprintln!("kanal: video rect {r:?} -> render rectangle {x},{y} {w}x{h}");
+            }
+            let _ = overlay.set_render_rectangle(x, y, w, h);
             overlay.expose();
+            self.holder.commit();
         }
     }
 
@@ -349,5 +365,28 @@ impl Player for GstPlayer {
 impl Drop for GstPlayer {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+/// A video rect (GPUI logical px) as waylandsink's render rectangle (x, y, w, h). Wayland surface coordinates are
+/// logical at any output scale (GPUI scales its own buffer with the buffer scale or a viewport), so there is no
+/// scale factor here. Edges are rounded, not the size, so the picture ends where GPUI's box ends.
+fn surface_rect(r: VideoRect) -> (i32, i32, i32, i32) {
+    let (x0, y0) = (r.x.round() as i32, r.y.round() as i32);
+    let (x1, y1) = ((r.x + r.w).round() as i32, (r.y + r.h).round() as i32);
+    (x0, y0, (x1 - x0).max(1), (y1 - y0).max(1))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{VideoRect, surface_rect};
+
+    #[test]
+    fn render_rectangle_follows_the_box_edges() {
+        // The Live box in a 2560-wide window: preview_box(2560) = (1824, 80, 680, 382.5)
+        assert_eq!(surface_rect(VideoRect { x: 1824.0, y: 80.0, w: 680.0, h: 382.5 }), (1824, 80, 680, 383));
+        // Fractional positions: the right edge stays where the box's right edge rounds to
+        assert_eq!(surface_rect(VideoRect { x: 712.4, y: 80.0, w: 512.4, h: 288.2 }), (712, 80, 513, 288));
+        assert_eq!(surface_rect(VideoRect { x: 0.0, y: 0.0, w: 0.2, h: 0.0 }), (0, 0, 1, 1));
     }
 }

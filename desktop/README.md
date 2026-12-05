@@ -81,7 +81,7 @@ hovering the bar shows the keyframe at the pointer, a drag seeks on release; `do
 | Guide | All channels on a time line (each channel's 6-hour guide each way), half-hour marks, the now line, the window sliding in half hours, Up/Down at the same time, Enter = core's `pick_programme` (live, on demand, or a toast when it airs), info panel (`i` or right-click); the focused programme's text and **preview box** top right: the channel plays after 150 ms at rest when the programme is on now, else its picture; a click on the box goes full screen (`docs/screenshots-local/desktop-guide-preview.jpg`; a row with nothing on shows the channel's name and DR's off-air text) | — |
 | Søg | Typed query (no on-screen keyboard: the desktop has one), 150 ms debounce, Serier / Film / Programmer og afsnit, A-Å letters opening poster grids | Voice |
 | Konto | DR's device login: code, countdown, QR code drawn by GPUI, "Ny kode", expiry/denied texts, a code reused within its minutes; logged in: name, Mit indhold, Min liste, Se videre (grids), Log ud (press twice); login renewed at start and hourly; logging in/out rebuilds the catalogue | Not tried with a real DR login on the desktop yet (needs a person at the machine) |
-| Indstillinger | Live-siden (list or guide), Undertekster, Tilgængelighed, Kvalitet, Tilpas skærmens Hz (desktop only), Tema, Om; OK på et afsnit (one press plays or opens the page), saved at once in the store | The TV remote's rows (Fjernbetjening, Farveknapper) are left out |
+| Indstillinger | Live-siden (list or guide), Undertekster, Tilgængelighed, Kvalitet, Tilpas skærmens Hz (desktop only), Videoafkodning (Linux only), Tema, Om; OK på et afsnit (one press plays or opens the page), saved at once in the store | The TV remote's rows (Fjernbetjening, Farveknapper) are left out |
 | Media keys, Now Playing (macOS) | `MPRemoteCommandCenter`: play, pause, play/pause, skip ±10 s, next and previous track (the next / previous episode of the season; on live the next / previous channel on air, in the Live list's and the guide's preview box too — they set Now Playing now), each logged as `remote command … (MPRemoteCommandCenter)`; `MPNowPlayingInfoCenter`: title, programme line, DR's picture, elapsed / duration (live: the live flag, no clock), playing / paused; cleared when nothing plays. Checked on an M1 Mac mini with media keys (`scripts/media-key.swift`) and the menu bar's Now Playing buttons (`docs/screenshots-local/macos-nowplaying-*.jpg`); next and previous track checked on the Live preview with the media keys (the log shows the channel changing and Now Playing following) | Previous track in the player and the guide is unit-tested, not pressed on a real key |
 | Media keys, Now Playing (Linux) | MPRIS through `souvlaki` (`src/media/linux.rs`, `org.mpris.MediaPlayer2.kanal`): the same commands and Now Playing fields; the display kept awake while a video plays (`keepawake`, released on pause, stop or leaving). Checked on GNOME 51 with `busctl` (Seek, Pause, Play) and `gnome-session-inhibit --list` | Keys on a real keyboard and GNOME's media panel (needs a person at the machine) |
 | App (macOS) | Bundle icon drawn by `scripts/make-icon.swift` (a K on a TV screen; [docs/icon.md](docs/icon.md)), "Kanal" in the menu bar with Tjenester / Skjul / Afslut (⌘Q) and Vindue › Minimer / Fuld skærm til/fra (⌃⌘F) / Billede i billede (`docs/screenshots-local/macos-{app-menu,window-menu,dock-icon}.jpg`) | No About panel |
@@ -98,10 +98,13 @@ CPU while playing on demand (AES-128 fMP4, 1080p25, 1920x1080 window, 60 s with 
 core, VideoToolbox 2.8 %, coreaudiod 5.5 %, WindowServer 21.9 %; RSS 125 MB. In macOS full screen WindowServer
 halves (live DR1 1080p50: 38.9 → 18.9 %, on demand 21.5 → 9.5 %). See [docs/video.md](docs/video.md).
 
-Linux (a PC with GNOME 51 Wayland, NVIDIA): H.264 decodes on NVDEC (`nvh264dec`, ~5 % CPU), which holds the NVIDIA
-GPU in its P2 state at ~47-52 W while a title plays. Software decoding (`avdec_h264`, `KANAL_HWDEC=0`) keeps the GPU at
-~24 W for ~31 % of one core, but on-demand fMP4 then showed green garbage on screen (2026-12-05), so it is opt-in until
-that is fixed. The window draws its own
+Linux (a PC with GNOME 51 Wayland, NVIDIA): Indstillinger › **Videoafkodning** chooses the decoder: **Automatisk**
+(the default) decodes H.264 in software (`avdec_h264`) on NVIDIA and in hardware elsewhere (VA-API on Intel/AMD; NVIDIA
+HEVC/AV1 stay on NVDEC), **Grafikkort** prefers the hardware decoders, **Processor** decodes everything in software; it
+applies from the next video and the row shows what is in use ("I brug: Processor (FFmpeg/libav) – avdec_h264").
+Why: NVDEC holds the NVIDIA GPU in its P2 state at ~47-52 W while a title plays (~5 % CPU), software decoding keeps it in
+P8 at ~24 W for ~17-32 % of one core (RTX 3060 Ti, Ryzen 5 3600X, DR1 1080p50, 0 dropped). `KANAL_HWDEC=0|1` (software
+everywhere / hardware preferred) overrides the setting, for testing. The window draws its own
 title bar and resize edges on GNOME (no server-side decorations there). AES-128 on demand goes through core's decrypting
 proxy (hlsdemux2 1.28 cannot play DR's shape), MPRIS, keep-awake and the Secret Service work. The .deb / AppImage
 config is still unbuilt; `scripts/install-linux.sh` installs for the user. See [docs/video.md](docs/video.md) "Linux".

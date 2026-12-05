@@ -194,7 +194,24 @@ after launch, % of one core:
 
 RSS is ~450 MB (macOS: ~130 MB; the NVIDIA Vulkan driver's mappings are most of the difference).
 
-- **GPU power: NVDEC (the default) holds the NVIDIA GPU in P2.** NVDEC's CUDA work holds the GPU in its P2 state
+- **Videoafkodning (Indstillinger, Linux only): Automatisk / Grafikkort / Processor.** Stored as
+  `desktop.videoDecoder` (`auto` | `hardware` | `software`; `desktop/src/decoder.rs`), read each time a video starts
+  (the ranks are in GStreamer's global registry, so `GstPlayer::make_pipeline` sets them again for every pipeline): a
+  change applies from the next video. **Automatisk (the default)**: H.264 in software (`avdec_h264`) on NVIDIA, because
+  NVDEC holds the card in P2 (below); NVIDIA HEVC/AV1 (`nvh265dec`, `nvav1dec`) and VA-API on Intel/AMD stay in hardware.
+  **Grafikkort**: hardware decoders preferred (NVDEC on NVIDIA, VA-API on Intel/AMD); the choice is labelled with what
+  was found ("Grafikkort (NVIDIA NVDEC)", "Grafikkort (VA-API, Intel)") and greyed out as "Grafikkort (ikke tilgængelig)"
+  when GStreamer has no hardware decoder. **Processor**: software for everything (FFmpeg/libav). The row's last line,
+  "I brug: Processor (FFmpeg/libav) – avdec_h264", is the decoder the last video actually got. The environment variable
+  `KANAL_HWDEC` (`0`: software everywhere, `1`: hardware preferred; anything else is ignored) overrides the setting, for
+  testing; the line then says so. Each pipeline logs `kanal: video decoder setting=… KANAL_HWDEC=… ranks: …`.
+  macOS has no such row (AVPlayer decides).
+
+  Checked on the PC 2026-12-05 (DR1, 36 s each, store copy + `--stats`): Automatisk and Processor → `avdec_h264`, P8,
+  ~24-26 W, ~30 % of one core; Grafikkort → `nvh264dec`, P2, 46-52 W, ~5 % of one core; Automatisk with
+  `KANAL_HWDEC=1` → `nvh264dec`; Grafikkort with `KANAL_HWDEC=0` → `avdec_h264`. The driver keeps P2 for some seconds
+  after the last NVDEC session, so a run right after an NVDEC run can still read P2 at the start.
+- **GPU power: NVDEC (the default before Automatisk) holds the NVIDIA GPU in P2.** NVDEC's CUDA work holds the GPU in its P2 state
   (memory at 6801 MHz, graphics at 1665 MHz) for the whole playback, while 3D load stays at 3-4 %. Measured
   2026-12-05 on the PC (RTX 3060 Ti, 2560x1440 at 165 Hz, `nvidia-smi` every 1 s × 14, `top` % of one core):
 
@@ -212,7 +229,8 @@ RSS is ~450 MB (macOS: ~130 MB; the NVIDIA Vulkan driver's mappings are most of 
 
   0 dropped frames in every run. GPUI is not the cost: with the OSD gone it commits 3 frames in 20 s against the
   video's ~44 per second (`WAYLAND_DEBUG`), and the idle window is at 0 %. Making `avdec_h264` the default on NVIDIA
-  was tried (P8, ~24 W) and reverted the same day because of green stripes on software decoding (fixed since, below).
+  was tried (P8, ~24 W) and reverted the same day because of green stripes on software decoding; with that fixed (below) it
+  is the Automatisk default.
   `KANAL_HWDEC=0`: no hardware decoder at all (software everywhere). A decoder not wanted
   gets rank NONE: nvh264dec's own rank (PRIMARY + 1) beats avdec's, so merely not raising it kept NVDEC.
 - **Software decoding showed green horizontal stripes (fixed): waylandsink 1.28 ignores `GstVideoMeta` on its
@@ -237,9 +255,9 @@ RSS is ~450 MB (macOS: ~130 MB; the NVIDIA Vulkan driver's mappings are most of 
   | 626929 VOD (AES-128, hlsproxy) | `avdec_h264` | P8 | 24.6 | 17 |
   | 622108 VOD | `nvh264dec` | P2 | 48.4 | 3 |
   | DR1 live | `nvh264dec` | P2 | 52.4 | 5.5 |
-- Decoders: `playbin3` autoplugs by rank; `GstPlayer::new` raises the wanted hardware decoders above libav
+- Decoders: `playbin3` autoplugs by rank; `make_pipeline` raises the wanted hardware decoders above libav and takes the rest out (`decoder::hw_rank`)
   (`vah264dec`… VA-API, `nvh264dec`/`nvh265dec`/`nvav1dec` NVDEC).
-  The `--stats` line names the decoder (`decoder=nvh264dec`, or `avdec_h264` with `KANAL_HWDEC=0`). There is no VA-API there
+  The `--stats` line names the decoder (`decoder=nvh264dec`, or `avdec_h264` in software). There is no VA-API there
   (no nvidia-vaapi-driver), so no `vah264dec`.
 - Frames reach waylandsink in system memory (avdec's I420, or NVDEC's NV12 downloaded) and go to the compositor as shm:
   waylandsink first tries udmabuf → linux-dmabuf and GNOME/NVIDIA refuses it (`can't create linux-dmabuf buffer`,

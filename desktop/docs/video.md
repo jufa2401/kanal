@@ -212,16 +212,36 @@ RSS is ~450 MB (macOS: ~130 MB; the NVIDIA Vulkan driver's mappings are most of 
 
   0 dropped frames in every run. GPUI is not the cost: with the OSD gone it commits 3 frames in 20 s against the
   video's ~44 per second (`WAYLAND_DEBUG`), and the idle window is at 0 %. Making `avdec_h264` the default on NVIDIA
-  was tried (P8, ~24 W) and reverted the same day: on-demand fMP4 (622108, clear, starting at 360p) showed green
-  horizontal garbage through waylandsink, while NVDEC played it cleanly. Suspect: the software path's buffers when
-  the stream switches variant (360p → 1080p) or a stride/format mismatch on shm; to be investigated before software
-  decoding can be the default. `KANAL_HWDEC=0`: no hardware decoder at all (software everywhere). A decoder not wanted
+  was tried (P8, ~24 W) and reverted the same day because of green stripes on software decoding (fixed since, below).
+  `KANAL_HWDEC=0`: no hardware decoder at all (software everywhere). A decoder not wanted
   gets rank NONE: nvh264dec's own rank (PRIMARY + 1) beats avdec's, so merely not raising it kept NVDEC.
+- **Software decoding showed green horizontal stripes (fixed): waylandsink 1.28 ignores `GstVideoMeta` on its
+  `wl_shm` path.** waylandsink offers the video meta in its allocation answer, but when it wraps a frame as
+  `wl_shm` (always here, GNOME/NVIDIA refuses its linux-dmabuf) it describes the buffer with the *caps'* layout
+  (`create_buffer(0, 640, 360, stride 640, I420)`; the "update video info from video meta" step in `show_frame` is
+  only a comment). avdec_h264 takes the offer and decodes with its own alignment: 640x360 I420 came as a
+  552960-byte buffer with strides 1024/512/512 and U at 368640 (tight: 640/320/320, U at 230400), 1080p with
+  stride 2048. The compositor then read chroma out of the luma's padding. Proof without a screenshot
+  (2026-12-05, 622108): a pad probe on the sink saved each frame twice, once honouring the meta (clean picture) and
+  once read with the caps layout as wl_shm says (green stripes, as in the reported photo); decoded frames through
+  `videoconvert` were clean, `direct-rendering=false` changed nothing. NVDEC's frames are tight (no meta), so it was
+  never affected. Fix (`gst.rs` `tight_buffers_only`): a probe on the sink pad removes `GstVideoMeta` from the
+  sink's answer to the allocation query, so every decoder hands over the default layout (avdec copies its frame
+  out, CPU within noise). `KANAL_DEBUG_VIDEO_LAYOUT=1` logs each buffer layout (`… meta None … -> tight`). After the
+  fix, KANAL_HWDEC=0 in the app, 45 s each, 0 dropped, all buffers tight, stride = width in `wl_shm`:
+
+  | Run | Decoder | P-state | GPU W | app CPU |
+  |---|---|---|---|---|
+  | 622108 VOD (clear fMP4, 360p → 1080p25) | `avdec_h264` | P8 | 23.5 | 19 |
+  | DR1 live 1080p50 | `avdec_h264` | P8 | 24.3 | 32 |
+  | 626929 VOD (AES-128, hlsproxy) | `avdec_h264` | P8 | 24.6 | 17 |
+  | 622108 VOD | `nvh264dec` | P2 | 48.4 | 3 |
+  | DR1 live | `nvh264dec` | P2 | 52.4 | 5.5 |
 - Decoders: `playbin3` autoplugs by rank; `GstPlayer::new` raises the wanted hardware decoders above libav
   (`vah264dec`… VA-API, `nvh264dec`/`nvh265dec`/`nvav1dec` NVDEC).
   The `--stats` line names the decoder (`decoder=nvh264dec`, or `avdec_h264` with `KANAL_HWDEC=0`). There is no VA-API there
   (no nvidia-vaapi-driver), so no `vah264dec`.
-- Frames reach waylandsink as system-memory NV12 (avdec's, or NVDEC's output downloaded) and go to the compositor as shm:
+- Frames reach waylandsink in system memory (avdec's I420, or NVDEC's NV12 downloaded) and go to the compositor as shm:
   waylandsink first tries udmabuf → linux-dmabuf and GNOME/NVIDIA refuses it (`can't create linux-dmabuf buffer`,
   a dozen times at start, harmless). The copy is in the 4.5 % above; zero copy would need dmabuf from the decoder.
 - **AES-128 on demand goes through core's decrypting proxy (`hlsproxy`), as on the TV.** hlsdemux2 1.28.9

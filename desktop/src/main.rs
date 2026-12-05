@@ -6,6 +6,7 @@ mod chrome;
 mod cli;
 mod codec;
 mod datadir;
+mod decoder;
 mod display;
 mod lists;
 mod media;

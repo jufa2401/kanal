@@ -28,6 +28,7 @@ use wayland_client::protocol::{
 };
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, delegate_noop};
 
+use crate::decoder::{self, HwRank};
 use super::{PlayState, Player, PlayerEvent, Seek, StateTracker, Stats, VideoRect};
 
 #[link(name = "gstwayland-1.0")]
@@ -166,19 +167,15 @@ pub struct GstPlayer {
     /// (waylandsink fails its first frame with "Window has no size set" without a rectangle, and a title can load
     /// before the next render passes its video rect)
     window_rect: VideoRect,
+    /// The decoder of the current pipeline is reported to `decoder::note`
+    decoder_noted: bool,
 }
 
 impl GstPlayer {
     pub fn new(window: &gpui_kit::Window) -> Result<Self, String> {
         gst::init().map_err(|e| format!("GStreamer: {e}"))?;
-        // KANAL_HWDEC=0: software decoding (avdec_*). nvh264dec's own rank (PRIMARY + 1) already beats avdec's, so
-        // the hardware decoders are taken out of autoplugging, not merely left at their rank
-        let hw = std::env::var("KANAL_HWDEC").as_deref() != Ok("0");
-        for name in HW_DECODERS {
-            if let Some(f) = gst::ElementFactory::find(name) {
-                f.set_rank(if hw { gst::Rank::PRIMARY + 10 } else { gst::Rank::NONE });
-            }
-        }
+        // Which hardware decoders this machine has, for the Videoafkodning row
+        decoder::set_available(HW_DECODERS.iter().filter(|n| gst::ElementFactory::find(n).is_some()).map(|n| n.to_string()).collect());
         let wh = HasWindowHandle::window_handle(window).map_err(|e| e.to_string())?;
         let RawWindowHandle::Wayland(w) = wh.as_raw() else { return Err("not a Wayland window".into()) };
         let dh = HasDisplayHandle::display_handle(window).map_err(|e| e.to_string())?;
@@ -188,10 +185,31 @@ impl GstPlayer {
         let vs = window.viewport_size();
         let window_rect = VideoRect { x: 0.0, y: 0.0, w: f32::from(vs.width).max(1.0), h: f32::from(vs.height).max(1.0) };
         holder.resize(window_rect)?;
-        Ok(GstPlayer { display, holder, pipeline: None, sink: None, tracker: StateTracker::default(), state: PlayState::Loading, error: None, rect: None, window_rect })
+        Ok(GstPlayer { display, holder, pipeline: None, sink: None, tracker: StateTracker::default(), state: PlayState::Loading, error: None, rect: None, window_rect, decoder_noted: false })
+    }
+
+    /// The hardware decoders' ranks for the next pipeline (`decoder::hw_rank`: the Videoafkodning setting, overridden
+    /// by KANAL_HWDEC). The ranks live in GStreamer's registry, which is global, so every pipeline sets them again and
+    /// a change in Indstillinger applies from the next video. nvh264dec's own rank (PRIMARY + 1) already beats avdec's,
+    /// so a decoder not wanted is taken out of autoplugging (NONE), not merely left at its rank.
+    fn apply_decoder_ranks() {
+        let (mode, env) = (decoder::mode(), decoder::env_override());
+        let mut log = Vec::new();
+        for name in HW_DECODERS {
+            if let Some(f) = gst::ElementFactory::find(name) {
+                let rank = decoder::hw_rank(name, mode, env.as_deref());
+                f.set_rank(match rank {
+                    HwRank::Prefer => gst::Rank::PRIMARY + 10,
+                    HwRank::Never => gst::Rank::NONE,
+                });
+                log.push(format!("{name}={}", if rank == HwRank::Prefer { "prefer" } else { "never" }));
+            }
+        }
+        eprintln!("kanal: video decoder setting={} KANAL_HWDEC={} ranks: {}", mode.value(), env.as_deref().unwrap_or("-"), log.join(" "));
     }
 
     fn make_pipeline(&self, url: &str) -> Result<(gst::Element, gst::Element), String> {
+        Self::apply_decoder_ranks();
         let playbin = gst::ElementFactory::make("playbin3").property("uri", url).build().map_err(|e| format!("playbin3: {e}"))?;
         // No `text`: the app draws DR's WebVTT itself (GPUI, over the video); with it playbin3 links the HLS subtitle
         // rendition into a subtitleoverlay and burns the same lines into the picture a second time
@@ -236,6 +254,7 @@ impl Player for GstPlayer {
         self.tracker = StateTracker::default();
         self.state = PlayState::Loading;
         self.error = None;
+        self.decoder_noted = false;
         Ok(())
     }
 
@@ -302,6 +321,13 @@ impl Player for GstPlayer {
             let rendered = self.stats().rendered_frames.unwrap_or(0);
             if rendered > 0 {
                 self.state = PlayState::Playing;
+            }
+        }
+        // What playbin3 picked, for the Videoafkodning row's "I brug" line (the decoder is plugged in once it is Playing)
+        if self.state == PlayState::Playing && !self.decoder_noted {
+            if let Some(d) = self.decoder() {
+                decoder::note(&d);
+                self.decoder_noted = true;
             }
         }
         self.tracker.update(self.state, self.error.clone(), &mut out);

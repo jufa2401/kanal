@@ -12,6 +12,7 @@ use gpui_kit::*;
 
 use super::{Action, Env, Screen};
 use crate::codec;
+use crate::decoder::{self, Mode};
 use crate::display;
 use crate::nav::{GridFocus, Key, Move};
 use crate::theme;
@@ -44,6 +45,28 @@ const MATCH_HZ_CHOICES: &[Choice] = &[
 /// Forhåndsvisning ved spoling: the line under it is `codec::status_text` (the state and Cisco's attribution)
 const CODEC_CHOICES: &[Choice] = &[Choice { value: "on", label: "Til", text: None, action: None }, Choice { value: "off", label: "Fra", text: None, action: None }];
 
+/// Videoafkodning (Linux): the labels of Grafikkort is replaced by `decoder::hardware_label` when it is drawn
+const DECODER_CHOICES: &[Choice] = &[
+    Choice {
+        value: "auto",
+        label: "Automatisk",
+        text: Some("Automatisk afkoder med processoren på NVIDIA-grafikkort, som ellers kører på fuld strøm under afspilning (ca. 50 W mod 25 W), og med grafikkortet ellers (Intel/AMD)."),
+        action: None,
+    },
+    Choice {
+        value: "hardware",
+        label: "Grafikkort",
+        text: Some("Grafikkortets afkoder bruges, når der er en. Det aflaster processoren, men et NVIDIA-kort holdes i sin høje ydelsestilstand, så længe der afspilles."),
+        action: None,
+    },
+    Choice {
+        value: "software",
+        label: "Processor",
+        text: Some("Processoren afkoder alt. Det bruger lidt processor (ca. en femtedel af én kerne), men grafikkortet kan hvile."),
+        action: None,
+    },
+];
+
 /// A row of the page: one of core's settings, or the desktop's own
 #[derive(Clone, Copy)]
 pub enum Row {
@@ -52,6 +75,8 @@ pub enum Row {
     MatchHz,
     /// Forhåndsvisning ved spoling (OpenH264 fra Cisco): distribution builds only
     Codec,
+    /// Videoafkodning: Linux only (AVPlayer decides on macOS)
+    Decoder,
 }
 
 impl Row {
@@ -60,7 +85,21 @@ impl Row {
             Row::Core(s) => s.label,
             Row::MatchHz => "Tilpas skærmens Hz",
             Row::Codec => codec::LABEL,
+            Row::Decoder => decoder::LABEL,
         }
+    }
+
+    /// The label of a choice as drawn (Grafikkort names the hardware found)
+    fn choice_label(&self, ch: &Choice) -> String {
+        match self {
+            Row::Decoder if ch.value == "hardware" => decoder::hardware_label(),
+            _ => ch.label.to_string(),
+        }
+    }
+
+    /// Whether choice `c` can be picked (Grafikkort cannot when no hardware decoder exists)
+    fn enabled(&self, c: usize) -> bool {
+        !matches!(self, Row::Decoder) || self.choices().get(c).is_none_or(|ch| ch.value != "hardware") || decoder::hardware_available()
     }
 
     fn choices(&self) -> &'static [Choice] {
@@ -68,6 +107,7 @@ impl Row {
             Row::Core(s) => s.choices,
             Row::MatchHz => MATCH_HZ_CHOICES,
             Row::Codec => CODEC_CHOICES,
+            Row::Decoder => DECODER_CHOICES,
         }
     }
 
@@ -77,6 +117,7 @@ impl Row {
             Row::MatchHz => Some(if display::enabled() { 0 } else { 1 }),
             // Not asked yet: neither is ticked
             Row::Codec => codec::choice().map(|on| if on { 0 } else { 1 }),
+            Row::Decoder => Mode::ALL.iter().position(|m| *m == decoder::mode()),
         }
     }
 
@@ -91,6 +132,12 @@ impl Row {
                 codec::set(value == "on");
                 Effect::None
             }
+            Row::Decoder => {
+                if let Some(m) = Mode::parse(value) {
+                    decoder::set(m);
+                }
+                Effect::None
+            }
         }
     }
 
@@ -98,6 +145,10 @@ impl Row {
     fn text(&self, c: Option<usize>) -> String {
         match self {
             Row::Codec => codec::status_text(),
+            Row::Decoder => {
+                let what = c.and_then(|c| self.choices().get(c)).and_then(|c| c.text).unwrap_or("");
+                format!("{what} {}", decoder::status_text())
+            }
             _ => c.and_then(|c| self.choices().get(c)).and_then(|c| c.text).unwrap_or("").to_string(),
         }
     }
@@ -107,14 +158,17 @@ impl Row {
     }
 }
 
-/// The page's rows: core's, with Tilpas skærmens Hz after Kvalitet and (a distribution build) Forhåndsvisning ved
-/// spoling after that
+/// The page's rows: core's, with Tilpas skærmens Hz after Kvalitet, then (Linux) Videoafkodning and (a distribution
+/// build) Forhåndsvisning ved spoling
 pub fn rows() -> Vec<Row> {
     let mut out = Vec::new();
     for s in shown_settings() {
         out.push(Row::Core(s));
         if s.id == SettingId::Quality {
             out.push(Row::MatchHz);
+            if decoder::offered() {
+                out.push(Row::Decoder);
+            }
             if codec::offered() {
                 out.push(Row::Codec);
             }
@@ -152,7 +206,7 @@ impl SettingsScreen {
         let (r, c) = self.focus.get();
         let Some(row) = rows().get(r).copied() else { return };
         let Some(choice) = row.choices().get(c) else { return };
-        if choice.action.is_some() {
+        if choice.action.is_some() || !row.enabled(c) {
             return;
         }
         match row.set(choice.value) {
@@ -171,7 +225,7 @@ impl Screen for SettingsScreen {
 
     fn update(&mut self, _env: &mut Env) -> bool {
         // Cisco's library being fetched: its line follows (the core wakes the app when the state changes)
-        let now = codec::status_text();
+        let now = format!("{}{}", codec::status_text(), decoder::status_text());
         let changed = self.codec_text != now;
         self.codec_text = now;
         changed
@@ -234,6 +288,7 @@ impl Screen for SettingsScreen {
                 .map(|(c, ch)| {
                     let lit = (fr, fc) == (r, c) && ui.focused;
                     let on = current == Some(c);
+                    let usable = row.enabled(c);
                     ui.hit(format!("set-{r}-{c}"), r, c)
                         .flex_none()
                         .flex()
@@ -245,10 +300,10 @@ impl Screen for SettingsScreen {
                         .text_size(px(17.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .bg(if lit { theme::white(1.0) } else if on { theme::white(0.22) } else { theme::white(0.08) })
-                        .text_color(if lit { theme::black(1.0) } else { theme::white(if on { 1.0 } else { 0.75 }) })
-                        .hover(|d| d.bg(theme::white(0.3)))
+                        .text_color(if lit { theme::black(1.0) } else { theme::white(if !usable { 0.3 } else if on { 1.0 } else { 0.75 }) })
+                        .when(usable, |d| d.hover(|d| d.bg(theme::white(0.3))))
                         .when(on, |d| d.child("✓"))
-                        .child(ch.label)
+                        .child(row.choice_label(ch))
                         .into_any_element()
                 })
                 .collect();
@@ -292,8 +347,11 @@ mod tests {
     fn match_hz_follows_kvalitet_and_is_on_by_default() {
         let labels: Vec<&str> = rows().iter().map(|r| r.label()).collect();
         let mut want = vec!["Live-siden", "Undertekster", "Tilgængelighed", "Kvalitet", "Tilpas skærmens Hz", "OK på et afsnit", "Tema", "Om Kanal"];
+        if crate::decoder::offered() {
+            want.insert(5, "Videoafkodning");
+        }
         if crate::codec::offered() {
-            want.insert(5, "Forhåndsvisning ved spoling (OpenH264 fra Cisco)");
+            want.insert(want.len() - 2, "Forhåndsvisning ved spoling (OpenH264 fra Cisco)");
         }
         assert_eq!(labels, want);
         // The store is the in-memory one in tests
@@ -316,5 +374,41 @@ mod tests {
             assert_eq!(codec_rows, 0);
             assert!(!paras.iter().any(|p| p.contains("Cisco")));
         }
+    }
+
+    #[test]
+    fn videoafkodning_is_on_linux_only_with_three_choices_and_automatisk_ticked() {
+        let n = rows().iter().filter(|r| matches!(r, Row::Decoder)).count();
+        assert_eq!(n, usize::from(crate::decoder::offered()));
+        if !crate::decoder::offered() {
+            return;
+        }
+        let labels: Vec<&str> = Row::Decoder.choices().iter().map(|c| c.label).collect();
+        assert_eq!(labels, ["Automatisk", "Grafikkort", "Processor"]);
+        assert_eq!(Row::Decoder.current(), Some(0));
+        Row::Decoder.set("software");
+        assert_eq!(Row::Decoder.current(), Some(2));
+        Row::Decoder.set("hardware");
+        assert_eq!(Row::Decoder.current(), Some(1));
+        Row::Decoder.set("auto");
+        assert_eq!(Row::Decoder.current(), Some(0));
+        assert!(Row::Decoder.text(Some(0)).contains("NVIDIA"));
+        assert!(Row::Decoder.text(Some(0)).contains("I brug:"));
+    }
+
+    #[test]
+    fn grafikkort_is_greyed_out_when_no_hardware_decoder_exists() {
+        if !crate::decoder::offered() {
+            return;
+        }
+        assert!(Row::Decoder.enabled(1), "not looked yet: usable");
+        crate::decoder::set_available(Vec::new());
+        assert!(!Row::Decoder.enabled(1));
+        assert!(Row::Decoder.enabled(0) && Row::Decoder.enabled(2));
+        let ch = &Row::Decoder.choices()[1];
+        assert_eq!(Row::Decoder.choice_label(ch), "Grafikkort (ikke tilgængelig)");
+        crate::decoder::set_available(vec!["nvh264dec".into()]);
+        assert!(Row::Decoder.enabled(1));
+        assert_eq!(Row::Decoder.choice_label(ch), "Grafikkort (NVIDIA NVDEC)");
     }
 }

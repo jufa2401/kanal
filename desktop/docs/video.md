@@ -194,7 +194,7 @@ after launch, % of one core:
 
 RSS is ~450 MB (macOS: ~130 MB; the NVIDIA Vulkan driver's mappings are most of the difference).
 
-- **GPU power: H.264 decodes in software by default on NVIDIA.** NVDEC's CUDA work holds the GPU in its P2 state
+- **GPU power: NVDEC (the default) holds the NVIDIA GPU in P2.** NVDEC's CUDA work holds the GPU in its P2 state
   (memory at 6801 MHz, graphics at 1665 MHz) for the whole playback, while 3D load stays at 3-4 %. Measured
   2026-12-05 on the PC (RTX 3060 Ti, 2560x1440 at 165 Hz, `nvidia-smi` every 1 s × 14, `top` % of one core):
 
@@ -211,14 +211,15 @@ RSS is ~450 MB (macOS: ~130 MB; the NVIDIA Vulkan driver's mappings are most of 
   | Live box | `avdec_h264` | P8 | 24.0 | 210 | 15 % | 31.7 | 5.3 |
 
   0 dropped frames in every run. GPUI is not the cost: with the OSD gone it commits 3 frames in 20 s against the
-  video's ~44 per second (`WAYLAND_DEBUG`), and the idle window is at 0 %. So `hw_rank` (gst.rs) takes `nvh264dec`
-  out by default; HEVC/AV1 NVDEC and VA-API (Intel/AMD) stay preferred. `KANAL_HWDEC=1`: NVDEC for H.264 too (the
-  old default); `KANAL_HWDEC=0`: no hardware decoder at all. A decoder not wanted gets rank NONE: nvh264dec's own
-  rank (PRIMARY + 1) beats avdec's, so merely not raising it kept NVDEC.
+  video's ~44 per second (`WAYLAND_DEBUG`), and the idle window is at 0 %. Making `avdec_h264` the default on NVIDIA
+  was tried (P8, ~24 W) and reverted the same day: on-demand fMP4 (622108, clear, starting at 360p) showed green
+  horizontal garbage through waylandsink, while NVDEC played it cleanly. Suspect: the software path's buffers when
+  the stream switches variant (360p → 1080p) or a stride/format mismatch on shm; to be investigated before software
+  decoding can be the default. `KANAL_HWDEC=0`: no hardware decoder at all (software everywhere). A decoder not wanted
+  gets rank NONE: nvh264dec's own rank (PRIMARY + 1) beats avdec's, so merely not raising it kept NVDEC.
 - Decoders: `playbin3` autoplugs by rank; `GstPlayer::new` raises the wanted hardware decoders above libav
-  (`vah264dec`… VA-API, `nvh265dec`/`nvav1dec`, and `nvh264dec` with `KANAL_HWDEC=1`).
-  The `--stats` line names the decoder (`decoder=avdec_h264`, or `nvh264dec` with `KANAL_HWDEC=1`; the table
-  above this list was measured with NVDEC, the then default). There is no VA-API there
+  (`vah264dec`… VA-API, `nvh264dec`/`nvh265dec`/`nvav1dec` NVDEC).
+  The `--stats` line names the decoder (`decoder=nvh264dec`, or `avdec_h264` with `KANAL_HWDEC=0`). There is no VA-API there
   (no nvidia-vaapi-driver), so no `vah264dec`.
 - Frames reach waylandsink as system-memory NV12 (avdec's, or NVDEC's output downloaded) and go to the compositor as shm:
   waylandsink first tries udmabuf → linux-dmabuf and GNOME/NVIDIA refuses it (`can't create linux-dmabuf buffer`,

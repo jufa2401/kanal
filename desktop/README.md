@@ -98,9 +98,10 @@ CPU while playing on demand (AES-128 fMP4, 1080p25, 1920x1080 window, 60 s with 
 core, VideoToolbox 2.8 %, coreaudiod 5.5 %, WindowServer 21.9 %; RSS 125 MB. In macOS full screen WindowServer
 halves (live DR1 1080p50: 38.9 → 18.9 %, on demand 21.5 → 9.5 %). See [docs/video.md](docs/video.md).
 
-Linux (a PC with GNOME 51 Wayland, NVIDIA): H.264 decodes in software by default (`avdec_h264`; DR1 1080p50 at
-~31 % of one core, 0 dropped, the GPU stays idle at ~24 W), because NVDEC (`nvh264dec`, ~5 % CPU) holds the NVIDIA
-GPU in its P2 state at ~47-52 W for the whole playback; `KANAL_HWDEC=1` brings NVDEC back. The window draws its own
+Linux (a PC with GNOME 51 Wayland, NVIDIA): H.264 decodes on NVDEC (`nvh264dec`, ~5 % CPU), which holds the NVIDIA
+GPU in its P2 state at ~47-52 W while a title plays. Software decoding (`avdec_h264`, `KANAL_HWDEC=0`) keeps the GPU at
+~24 W for ~31 % of one core, but on-demand fMP4 then showed green garbage on screen (2026-12-05), so it is opt-in until
+that is fixed. The window draws its own
 title bar and resize edges on GNOME (no server-side decorations there). AES-128 on demand goes through core's decrypting
 proxy (hlsdemux2 1.28 cannot play DR's shape), MPRIS, keep-awake and the Secret Service work. The .deb / AppImage
 config is still unbuilt; `scripts/install-linux.sh` installs for the user. See [docs/video.md](docs/video.md) "Linux".

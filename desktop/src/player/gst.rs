@@ -171,11 +171,12 @@ pub struct GstPlayer {
 impl GstPlayer {
     pub fn new(window: &gpui_kit::Window) -> Result<Self, String> {
         gst::init().map_err(|e| format!("GStreamer: {e}"))?;
-        if std::env::var("KANAL_HWDEC").as_deref() != Ok("0") {
-            for name in HW_DECODERS {
-                if let Some(f) = gst::ElementFactory::find(name) {
-                    f.set_rank(gst::Rank::PRIMARY + 10);
-                }
+        // KANAL_HWDEC=0: software decoding (avdec_*). nvh264dec's own rank (PRIMARY + 1) already beats avdec's, so
+        // the hardware decoders are taken out of autoplugging, not merely left at their rank
+        let hw = std::env::var("KANAL_HWDEC").as_deref() != Ok("0");
+        for name in HW_DECODERS {
+            if let Some(f) = gst::ElementFactory::find(name) {
+                f.set_rank(if hw { gst::Rank::PRIMARY + 10 } else { gst::Rank::NONE });
             }
         }
         let wh = HasWindowHandle::window_handle(window).map_err(|e| e.to_string())?;

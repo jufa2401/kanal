@@ -1,6 +1,6 @@
 [package]
 name = "kanal"
-version = "0.9.0"
+version = "0.9.1"
 edition = "2024"
 publish = false
 license = "GPL-3.0-only"
@@ -74,9 +74,9 @@ h264-source = ["kanal-core/h264-source"]
 h264-cisco = ["kanal-core/h264-cisco"]
 
 [dependencies]
-# GPUI via Longbridge's GPUI Kit (gpui-pre 0.3.15 + gpui-component 0.12). Default features are off on purpose:
+# GPUI via Longbridge's GPUI Kit (gpui-pre 0.3.16 + gpui-component 0.13). Default features are off on purpose:
 # the default set includes `x11`; without it the Linux platform builds Wayland only.
-gpui-kit = { version = "=0.12.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
+gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
 # DR's API, the screens' models, the store and the login, shared with the TV app. Without the decrypting HLS
 # proxy: AVPlayer (and hlsdemux2) play DR's AES-128 HLS themselves. `thumbs`: the scrub preview (its decoder: the
 # features above).

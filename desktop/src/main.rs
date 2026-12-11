@@ -135,11 +135,16 @@ fn main() {
             ..Default::default()
         };
         let o = opts.clone();
-        // Not gpui_kit::open_window: its Root may paint a background over the video hole
-        if let Err(e) = cx.open_window(options, move |window, cx| cx.new(|cx| app::KanalApp::new(o, window, cx))) {
-            eprintln!("kanal: cannot open a window ({e})");
-            cx.quit();
-        }
+        // Not gpui_kit::open_window: its Root may paint a background over the video hole.
+        // Opening is asynchronous since gpui-pre 0.3.16; the task must run to the end (dropping it cancels the window).
+        let opening = cx.open_window(options, move |window, cx| cx.new(|cx| app::KanalApp::new(o, window, cx)));
+        cx.spawn(async move |cx| {
+            if let Err(e) = opening.await {
+                eprintln!("kanal: cannot open a window ({e})");
+                cx.update(|cx| cx.quit());
+            }
+        })
+        .detach();
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();

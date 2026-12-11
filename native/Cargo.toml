@@ -1,6 +1,6 @@
 [package]
 name = "kanal-tv"
-version = "0.11.0"
+version = "0.11.1"
 edition = "2024"
 license = "GPL-3.0-only"
 description = "Kanal for LG webOS: an unofficial DR player on webosbrew's SDL3 (the TV's SDL2 as fallback) and the TV's media server (armv7)"

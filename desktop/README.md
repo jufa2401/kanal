@@ -1,7 +1,7 @@
 # Kanal desktop
 
 The desktop app of [Kanal](../README.md), a Rust rewrite of [Bolli DR](https://github.com/aktiwers/bolli-dr) by
-aktiwers (see [ACKNOWLEDGEMENTS.md](../ACKNOWLEDGEMENTS.md)); GPL-3.0-only. A GPUI app (Longbridge's GPUI Kit: `gpui-kit =0.12.0`, gpui-pre 0.3.15, gpui-component 0.12) for macOS and Wayland
+aktiwers (see [ACKNOWLEDGEMENTS.md](../ACKNOWLEDGEMENTS.md)); GPL-3.0-only. A GPUI app (Longbridge's GPUI Kit: `gpui-kit =1.0.0`, gpui 0.3.0, gpui-component 1.0) for macOS and Wayland
 Linux, on the shared `kanal-core` crate (`../native/core`: DR's API, the screens' models, the store, the login),
 the same core as the webOS TV app. The TV app is the spec: the screens port its behaviour, drawn with GPUI. This is
 its own Cargo workspace (own `Cargo.lock` and `target/`); it never touches `native/`'s.

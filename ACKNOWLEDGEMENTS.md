@@ -87,7 +87,7 @@ licence and the licence text its authors ship. All are compatible with GPL-3.0:
 `licenses.ts --check` fails on any licence that is not on that list, so a new dependency with a GPL-incompatible
 licence stops the build. Notably:
 
-- **[GPUI](https://github.com/zed-industries/zed)** (Zed Industries; Apache-2.0, as `gpui-pre`) with
+- **[GPUI](https://github.com/zed-industries/zed)** (Zed Industries; Apache-2.0) with
   **[GPUI Kit](https://github.com/longbridge/gpui-kit)** and gpui-component (Longbridge; Apache-2.0): the desktop UI.
 - **[SDL3](https://libsdl.org)** (zlib licence, Copyright (C) 1997-2026 Sam Lantinga), as built for webOS by the webOS
   Homebrew project ([SDL-webOS](https://github.com/webosbrew/SDL-webOS) `release-3.4.16-webos.6`): the TV UI, linked

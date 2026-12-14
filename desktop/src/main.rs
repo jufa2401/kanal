@@ -136,7 +136,7 @@ fn main() {
         };
         let o = opts.clone();
         // Not gpui_kit::open_window: its Root may paint a background over the video hole.
-        // Opening is asynchronous since gpui-pre 0.3.16; the task must run to the end (dropping it cancels the window).
+        // Opening is asynchronous since gpui-pre 0.3.16 (official gpui 0.3.0 too); the task must run to the end (dropping it cancels the window).
         let opening = cx.open_window(options, move |window, cx| cx.new(|cx| app::KanalApp::new(o, window, cx)));
         cx.spawn(async move |cx| {
             if let Err(e) = opening.await {

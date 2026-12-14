@@ -21,7 +21,7 @@ app paints nothing where the video should show. The player view sits **under** G
 draws (OSD, subtitles, menus, focus rings) composites on top. No frame passes through the app: the decoder hands
 frames to the compositor (CoreAnimation, or the Wayland compositor) directly.
 
-- macOS: GPUI's `GPUIView` is a subview of the window's `contentView` (gpui-pre-macos `window.rs`; GPUI puts its
+- macOS: GPUI's `GPUIView` is a subview of the window's `contentView` (gpui_platform_macos `window.rs`; GPUI puts its
   own blur view under it the same way). `AvPlayer::new` adds a black, layer-hosting `NSView` over the whole window
   with `addSubview:positioned:NSWindowBelow relativeTo:nil`; the `AVPlayerLayer` is a sublayer of it, and
   `set_video_rect` moves that layer (in a `CATransaction` without animation): the whole window in the players, the

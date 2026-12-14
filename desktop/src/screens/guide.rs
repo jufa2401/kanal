@@ -467,9 +467,11 @@ impl Screen for GuideScreen {
                     .child(div().text_size(px(15.0)).text_color(theme::white(0.6)).child(if off_air.is_empty() { "Ingen udsendelse i guiden".to_string() } else { off_air }))
             })
         });
+        // While the box's video runs the screen paints no background: the video sits under the window and only shows
+        // where nothing is painted (the player's own view is black everywhere else)
         div()
             .size_full()
-            .bg(theme::bg())
+            .when(!running, |d| d.bg(theme::bg()))
             .flex()
             .flex_col()
             .child(div().flex().flex_none().gap(px(28.0)).px(theme::PAD).pt(px(8.0)).pb(px(8.0)).child(div().flex_1().min_w_0().children(info)).child(boxed))

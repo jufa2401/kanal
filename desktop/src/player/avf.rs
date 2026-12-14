@@ -97,7 +97,12 @@ pub struct AvPlayer {
     layer: Retained<AVPlayerLayer>,
     player: Option<Retained<AVPlayer>>,
     tracker: StateTracker,
-    rect: Option<VideoRect>,
+    /// The rect last placed, with the view's height it was placed in: the layer's y counts from the bottom, so a
+    /// window that changes height moves a box that stays put in GPUI's (top-down) terms
+    rect: Option<(VideoRect, f64)>,
+    /// The window's height as GPUI lays it out this frame (`set_window_size`; 0 until the first): the view's own
+    /// bounds can still have the old size while a resize is being laid out
+    window_h: f64,
     /// A start position to seek to once the item is ready (then it plays)
     pending_start: Option<f64>,
     /// AVKit's PiP on `layer` (None: the Mac has none)
@@ -167,6 +172,7 @@ impl AvPlayer {
             player: None,
             tracker: StateTracker::default(),
             rect: None,
+            window_h: 0.0,
             pending_start: None,
             pip,
             pip_wanted: None,
@@ -304,17 +310,21 @@ impl Player for AvPlayer {
     }
 
     fn set_video_rect(&mut self, r: VideoRect) {
-        if self.rect == Some(r) {
+        let h = if self.window_h > 0.0 { self.window_h } else { self.view.bounds().size.height };
+        if self.rect == Some((r, h)) {
             return;
         }
-        self.rect = Some(r);
-        let h = self.view.bounds().size.height;
+        self.rect = Some((r, h));
         // The hosting layer is not flipped: y counts from the bottom
         let y = h - (r.y + r.h) as f64;
         CATransaction::begin();
         CATransaction::setDisableActions(true);
         self.layer.setFrame(NSRect::new(NSPoint::new(r.x as f64, y), NSSize::new(r.w as f64, r.h as f64)));
         CATransaction::commit();
+    }
+
+    fn set_window_size(&mut self, _w: f32, h: f32) {
+        self.window_h = h as f64;
     }
 
     fn stats(&self) -> Stats {

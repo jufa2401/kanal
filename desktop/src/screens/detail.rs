@@ -10,6 +10,11 @@
 //! Min liste: the button next to Afspil shows whether the title is on Min liste (a plus and "Min liste", or a check and
 //! "På Min liste": core's `mylist`) and a click or Enter adds or removes. The info panel (right-click, a held click, i)
 //! of an episode and of the buttons also offers Markér som set / ikke set (core's `marking`; a season's Afspil: the season).
+//!
+//! Trailer: when DR lists one for the title (core's `trailer`), a "Trailer" button comes last; it looks the trailer's
+//! page up on a worker and plays it in the player, which keeps no position for it. Without one there is no button.
+//! Preview clip: a title with DR's short clip plays it muted over the backdrop once the focus has rested on the buttons
+//! (`clip.rs`; Indstillinger › Forhåndsvisninger).
 
 use kanal_core::api::account;
 use kanal_core::api::catalog::{self, Item, Page, RowKind, Season, UserList, format_duration};
@@ -17,11 +22,13 @@ use kanal_core::jobs::Pending;
 use kanal_core::mylist::{self, ListButton, Press, Toggled};
 use kanal_core::panel::{HoldAction, OpenWith, marking_buttons, season_marking_buttons};
 use kanal_core::series::{self, UpNext};
-use kanal_core::{playstate, session};
+use kanal_core::{clip, playstate, session, trailer};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
+use super::clip::Clip;
 use super::{Action, Env, RowState, Screen, tile_panel, tile_panel_with};
+use crate::player::VideoRect;
 use crate::nav::{GridFocus, Key, Move};
 use crate::theme;
 use crate::ui::{self, Scrolls, Ui};
@@ -144,6 +151,11 @@ pub struct DetailScreen {
     /// The page chose the season by itself (the one last watched, the next after a finished one); the user picking a
     /// tab ends that
     auto_season: bool,
+    /// The Trailer button (None: DR lists no trailer for the title) and the trailer's page being looked up
+    trailer_button: Option<usize>,
+    trailer_job: Pending<Option<Item>>,
+    /// The title's preview clip over the backdrop
+    clip: Clip,
 }
 
 impl DetailScreen {
@@ -180,6 +192,9 @@ impl DetailScreen {
             autoplay: false,
             plan: None,
             auto_season: true,
+            trailer_button: None,
+            trailer_job: Pending::none(),
+            clip: Clip::default(),
         }
     }
 
@@ -231,6 +246,10 @@ impl DetailScreen {
             self.buttons.push(b.label().into());
             self.buttons.len() - 1
         });
+        self.trailer_button = trailer::button_index(&item, self.buttons.len());
+        if self.trailer_button.is_some() {
+            self.buttons.push(trailer::LABEL.into());
+        }
         self.play_target = first;
         if page.seasons.len() > 1 {
             self.season_index = page.seasons.iter().position(|s| s.id == page.season_id).unwrap_or(0);
@@ -318,6 +337,8 @@ impl DetailScreen {
             Some(Zone::Buttons) => {
                 if Some(c) == self.list_button {
                     self.press_list(env);
+                } else if Some(c) == self.trailer_button {
+                    self.press_trailer(env);
                 } else if let Some(item) = self.play_target.clone() {
                     env.act(Action::PlayVod { item, playlist: self.episodes.clone(), from: None });
                 }
@@ -340,6 +361,26 @@ impl DetailScreen {
             }
             None => {}
         }
+    }
+
+    /// Trailer: its page is looked up on a worker; it plays when found (`update`)
+    fn press_trailer(&mut self, env: &mut Env) {
+        let Some(path) = self.item.as_ref().and_then(|i| trailer::first(i)).map(str::to_string) else { return };
+        if !self.trailer_job.waiting() {
+            self.trailer_job = env.jobs.run(move |net| trailer::resolve(net, &path));
+        }
+    }
+
+    /// The page's clip while the focus is on the buttons (the backdrop is in view), when Forhåndsvisninger is on
+    fn wanted_clip(&self) -> Option<String> {
+        let item = self.item.as_ref()?;
+        (self.zone_at(self.focus.get().0) == Some(Zone::Buttons)).then(|| clip::of(item, session::settings().previews()).map(str::to_string)).flatten()
+    }
+
+    /// The clip follows the focus (at once after a key or the mouse)
+    fn follow_clip(&mut self, env: &mut Env) -> bool {
+        let want = self.wanted_clip();
+        self.clip.update(want.as_deref(), env)
     }
 
     /// The title the focus rests on, if it plays: Afspil's, or the focused episode
@@ -448,7 +489,8 @@ impl DetailScreen {
     /// any button marks the title (the page's own)
     fn page_marking(&self, col: usize) -> Vec<(String, HoldAction)> {
         if self.season {
-            return if Some(col) == self.list_button { Vec::new() } else { season_marking_buttons(&self.episodes, series::watched) };
+            let on_play = Some(col) != self.list_button && Some(col) != self.trailer_button;
+            return if on_play { season_marking_buttons(&self.episodes, series::watched) } else { Vec::new() };
         }
         self.item.as_ref().map(|i| marking_buttons(i, series::watched(&i.id).as_ref())).unwrap_or_default()
     }
@@ -482,8 +524,23 @@ impl Screen for DetailScreen {
         }
     }
 
+    /// Hidden under another screen (a player): the clip stops, a trailer being looked up does not start later
+    fn hide(&mut self, env: &mut Env) {
+        self.clip.leave(env);
+        self.trailer_job = Pending::none();
+    }
+
     fn update(&mut self, env: &mut Env) -> bool {
         let mut changed = false;
+        match self.trailer_job.poll() {
+            Some(Ok(Some(item))) => env.act(Action::PlayVod { item, playlist: Vec::new(), from: Some(0.0) }),
+            Some(Ok(None)) => env.toast("Traileren findes ikke hos DR."),
+            Some(Err(e)) => {
+                eprintln!("kanal: trailer: {e}");
+                env.toast("Kunne ikke hente traileren.");
+            }
+            None => {}
+        }
         match self.job.poll() {
             Some(Ok(page)) => {
                 eprintln!("kanal: detail {}: {} episodes, {} rows", self.path, page.episodes.len(), page.rows.len());
@@ -545,6 +602,7 @@ impl Screen for DetailScreen {
         }
         self.prepare_ahead(env);
         let _ = self.prepare_job.poll();
+        changed |= self.follow_clip(env);
         if changed {
             let lengths = self.lengths();
             self.focus.clamp(&lengths);
@@ -567,6 +625,7 @@ impl Screen for DetailScreen {
                         self.auto_season = false;
                         self.pick_season(c, env.mono_ms, false);
                     }
+                    self.follow_clip(env);
                     true
                 }
                 Move::Edge => true,
@@ -579,14 +638,16 @@ impl Screen for DetailScreen {
 
     fn click(&mut self, row: usize, col: usize, _double: bool, env: &mut Env) {
         self.focus.set(row, col);
+        self.follow_clip(env);
         self.activate(env);
     }
 
-    fn hover(&mut self, row: usize, col: usize, _env: &mut Env) -> bool {
+    fn hover(&mut self, row: usize, col: usize, env: &mut Env) -> bool {
         if self.focus.get() == (row, col) {
             return false;
         }
         self.focus.set(row, col);
+        self.follow_clip(env);
         true
     }
 
@@ -622,7 +683,16 @@ impl Screen for DetailScreen {
     }
 
     fn tick_ms(&self) -> u64 {
-        if self.season_due.is_some() || self.prepare.is_some() { 100 } else { 1000 }
+        let own = if self.season_due.is_some() || self.prepare.is_some() { 100 } else { 1000 };
+        self.clip.tick_ms().map_or(own, |c| c.min(own))
+    }
+
+    fn video_rect(&self, _vw: f32, _vh: f32) -> Option<VideoRect> {
+        self.clip.rect()
+    }
+
+    fn clip_playing(&self) -> bool {
+        self.clip.on()
     }
 
     fn refresh_personal(&mut self) {
@@ -651,6 +721,7 @@ impl Screen for DetailScreen {
     }
 
     fn render(&mut self, ui: &mut Ui) -> AnyElement {
+        self.clip.focused = ui.focused;
         let Some(item) = self.item.clone() else {
             return div().size_full().bg(theme::bg()).child(ui::note(self.status.clone().unwrap_or_default())).into_any_element();
         };
@@ -660,6 +731,7 @@ impl Screen for DetailScreen {
         // The backdrop: the wallpaper across the top right, faded into the page
         let (bw, bh) = backdrop_size(ui.vw);
         let backdrop = ui.image(&backdrop_url(&item, ui.vw));
+        let clip_on = self.clip.on();
         let buttons_row = row_of(Zone::Buttons).unwrap_or(0);
         let list = self.list.clone().zip(self.list_button);
         let buttons: Vec<AnyElement> = self
@@ -677,7 +749,7 @@ impl Screen for DetailScreen {
             .relative()
             .w_full()
             .min_h(px((bh * 0.82).max(380.0)))
-            .when_some(backdrop, |d, src| {
+            .when(backdrop.is_some() || clip_on, |d| {
                 d.child(
                     div()
                         .absolute()
@@ -685,7 +757,9 @@ impl Screen for DetailScreen {
                         .right_0()
                         .w(px(bw))
                         .h(px(bh))
-                        .child(img(src).size_full().object_fit(ObjectFit::Cover))
+                        // The clip plays here, under the picture, which fades out over it
+                        .when(clip_on, |d| d.child(ui::clip_spot(self.clip.spot.clone())))
+                        .when_some(backdrop, |d, src| d.child(img(src).size_full().object_fit(ObjectFit::Cover).opacity(self.clip.alpha())))
                         .child(div().absolute().inset_0().bg(linear_gradient(90.0, linear_color_stop(theme::black(1.0), 0.0), linear_color_stop(theme::black(0.0), 0.6))))
                         .child(div().absolute().inset_0().bg(linear_gradient(180.0, linear_color_stop(theme::black(0.0), 0.5), linear_color_stop(theme::black(1.0), 1.0)))),
                 )
@@ -747,7 +821,8 @@ impl Screen for DetailScreen {
             }
             page = page.child(ui::strip(ui, &r.row.title, &r.items, r.kind(), zr, (fr == zr).then_some(fc), &scroll, "dr"));
         }
-        div().size_full().bg(theme::bg()).child(page).into_any_element()
+        // (The window under the page is black: with no background of its own the clip shows under the backdrop)
+        div().size_full().when(!clip_on, |d| d.bg(theme::bg())).child(page).into_any_element()
     }
 }
 
@@ -755,6 +830,7 @@ impl Screen for DetailScreen {
 mod tests {
     // Not `super::*`: gpui's glob export has its own `test` attribute
     use super::{DetailScreen, Zone, backdrop_url, episode_start, meta_line, play_label, zones};
+    use kanal_core::trailer;
     use kanal_core::api::catalog::{Item, Page, Season};
     use kanal_core::marking::{self, Mark};
     use kanal_core::mylist::ListButton;
@@ -793,6 +869,23 @@ mod tests {
         let eps = [Item { id: "a".into(), ..Default::default() }, Item { id: "b".into(), ..Default::default() }];
         assert_eq!(episode_start(&eps, "b"), 1);
         assert_eq!(episode_start(&eps, ""), 0);
+    }
+
+    #[test]
+    fn a_trailer_button_comes_last_only_when_dr_lists_a_trailer() {
+        let film = Item { id: "trailer-test-film".into(), kind: "movie".into(), title: "Film".into(), path: "/film".into(), ..Default::default() };
+        let mut page = DetailScreen::new("/film");
+        page.render_page(Page { item: Some(film.clone()), ..Default::default() });
+        assert!(!page.buttons.iter().any(|b| b == trailer::LABEL), "{:?}", page.buttons);
+        assert_eq!(page.trailer_button, None);
+        let with = Item { trailers: vec!["/se/film-trailer_2".into()], ..film };
+        let mut page = DetailScreen::new("/film");
+        page.render_page(Page { item: Some(with), ..Default::default() });
+        assert_eq!(page.buttons.last().map(String::as_str), Some("Trailer"));
+        assert_eq!(page.trailer_button, Some(page.buttons.len() - 1));
+        assert_ne!(page.trailer_button, page.list_button);
+        // The panel of the Trailer button marks the film (a single title: any button does)
+        assert_eq!(labels(&page.page_marking(page.buttons.len() - 1)), ["Markér som set"]);
     }
 
     fn labels(b: &[(String, HoldAction)]) -> Vec<&str> {

@@ -9,6 +9,7 @@
 #[cfg(any(feature = "hlsproxy", feature = "thumbs"))]
 pub mod aes128;
 pub mod api;
+pub mod clip;
 pub mod danish_time;
 pub mod fmp4;
 /// The scrub preview's H.264 decoder, picked at build time (`h264-source`, `h264-cisco` or none)
@@ -41,6 +42,7 @@ pub mod starttiming;
 pub mod subtitles;
 #[cfg(feature = "thumbs")]
 pub mod thumbs;
+pub mod trailer;
 pub mod vod;
 pub mod vodhold;
 

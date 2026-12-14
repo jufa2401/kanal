@@ -783,6 +783,10 @@ impl VodScreen {
     // ---- remembering where the title stood
 
     fn report(&mut self, env: &mut Env, position_ms: u64, ended: bool) {
+        // A trailer keeps no position: neither here nor at DR (Se videre)
+        if !kanal_core::trailer::keeps_position(&self.item) {
+            return;
+        }
         let duration = self.dur;
         if ended {
             playstate::resume().put(&self.item.id, playstate::watched_after(position_ms as f64 / 1000.0, duration, true));

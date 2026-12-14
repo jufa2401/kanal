@@ -1029,6 +1029,10 @@ impl VodPlayerView {
 
     /// The position to the resume store and, with a login, to DR (only when it changed since the last report)
     fn report(&mut self, ctx: &mut Ctx, position_ms: u64, ended: bool) {
+        // A trailer keeps no position: neither here nor at DR (Se videre)
+        if !kanal_core::trailer::keeps_position(&self.item) {
+            return;
+        }
         let duration = self.duration_ms(&ctx.live.status) as f64 / 1000.0;
         if ended {
             // The end counts as watched, whatever the last report was

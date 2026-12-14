@@ -357,6 +357,13 @@ impl Player for AvPlayer {
         }
     }
 
+    fn set_muted(&mut self, on: bool) {
+        // Each load makes a new AVPlayer, which starts with sound
+        if let Some(p) = &self.player {
+            unsafe { p.setMuted(on) }
+        }
+    }
+
     fn set_pip(&mut self, on: bool) -> Result<(), String> {
         let Some((c, _)) = &self.pip else { return Err("Billede i billede findes ikke på denne Mac".into()) };
         if on {

@@ -169,6 +169,36 @@ videre tile resumes where it stopped whether prepared or not (the position only 
 A press while the preparation is still running is `cold` (the player fetches as before; the playback cache serves it if the worker
 got there first). Log: `prefetch: preparing the start of <title>`.
 
+## Preview clips and trailers (not yet on the TV)
+
+DR gives about one title in five a short preview clip (`Item::preview`, `customFields.ShortVideoUrl`: an HLS master of
+about 8 s, H.264 up to 1080p) and lists trailers by watch path (`Item::trailers`; none on any title checked in
+December 2026). When a clip starts and stops is core's `clip.rs` (`ClipRest`: after `REST_MS` of rest on the same
+clip, never while the video is not free, stopped when the focus moves or the screen is left, the picture fading out
+over `FADE_MS` once the clip shows; unit-tested). Indstillinger › Forhåndsvisninger (store key `previews`, `on` by
+default) switches it. The trailer button is core's `trailer.rs`.
+
+- **Trailers: on the TV.** The detail page gets a "Trailer" button last in its row when DR lists one; OK resolves
+  the first path with `catalog::item_at` on a worker and plays it in `VodPlayerView`, marked as a trailer
+  (`trailer::as_trailer`), so `report` keeps no position for it and tells DR nothing (Se videre and the title's own
+  resume position are untouched). No trailer: no button.
+- **Preview clips: desktop only. TODO (TV).** The desktop app plays them (`desktop/docs/video.md`, "Preview clips").
+  The TV does not, and Indstillinger hides the Forhåndsvisninger row there (`views/settings.rs` `shown_rows`),
+  because the one media-server pipeline cannot take them safely as it is:
+  1. There is no mute. `media.rs` has no volume or mute command, and whether `com.webos.media` honours one for a
+     single loaded title (and resets it for the next `load`) has not been tried on the TV. A clip with sound over a
+     page is not acceptable, and a mute that stuck would silence the next real title.
+  2. One pipeline, owned in turn by the live preview (`livehub`), the full-screen players and `vodhold` (a paused
+     title held after Back). A clip would be a fourth owner that must give way to every one of them; a mistake there
+     breaks real playback, which cannot be tested from here.
+  3. Cost on the start that matters: every clip is an `unload` + `load` of the hardware pipeline (a second or more on
+     the TV), so OK on Afspil right after a clip started would wait for the clip's teardown, against the measured
+     `ok->picture` times (above).
+  To add it: a muted load in `media.rs` (tried on the TV first, including that the next load has sound), a
+  `Cmd::PlayClip` the shell sends only while `sync_video` would stop the stream anyway (no live view in front, no
+  player open, nothing held), the video window set to the hero tile or the backdrop, and `ClipRest` driving it from
+  `views/page.rs` (hero row) and `views/detail.rs` as the desktop does.
+
 ## Unverified on the TV (media server)
 
 When this section was written no real VOD run had happened on the TV (since then one has, see the top of this file). A media-server load needs a persistent client with the

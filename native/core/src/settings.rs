@@ -189,6 +189,7 @@ pub enum SettingId {
     Access,
     Quality,
     OkOnEpisode,
+    Previews,
     Theme,
     About,
 }
@@ -255,6 +256,13 @@ const OK_ON_EPISODE_CHOICES: &[Choice] = &[
     choice("page", "Åbn programsiden", "OK åbner altid programsiden først, hvor Afspil står. Som på DR's egen app."),
 ];
 
+/// Forhåndsvisninger: DR's short clip in place of the picture once the focus rests on a hero tile or a detail page
+/// is open (`clip.rs`). Stored as a string, like the other rows beyond the web app's.
+const PREVIEW_CHOICES: &[Choice] = &[
+    choice("on", "Til", "Når du bliver stående på et stort banner eller en programside, spiller DR's korte klip uden lyd i stedet for billedet."),
+    choice("off", "Fra", "Kun billeder; der starter ingen video, før du selv trykker Afspil."),
+];
+
 /// The themes (theme.ts `themes()`): the web app has one
 const THEME_CHOICES: &[Choice] = &[plain("standard", "Standard")];
 
@@ -278,6 +286,7 @@ pub const SETTINGS: &[Setting] = &[
     Setting { id: SettingId::Access, label: "Tilgængelighed", key: keys::ACCESS, default: "off", choices: ACCESS_CHOICES, effect: Effect::None },
     Setting { id: SettingId::Quality, label: "Kvalitet", key: keys::QUALITY, default: "auto", choices: QUALITY_CHOICES, effect: Effect::None },
     Setting { id: SettingId::OkOnEpisode, label: "OK på et afsnit", key: keys::OK_ON_EPISODE, default: "play", choices: OK_ON_EPISODE_CHOICES, effect: Effect::None },
+    Setting { id: SettingId::Previews, label: "Forhåndsvisninger", key: keys::PREVIEWS, default: "on", choices: PREVIEW_CHOICES, effect: Effect::None },
     Setting { id: SettingId::Theme, label: "Tema", key: keys::THEME, default: "standard", choices: THEME_CHOICES, effect: Effect::Reload },
     Setting { id: SettingId::About, label: "Om Kanal", key: "", default: "", choices: &[], effect: Effect::None },
 ];
@@ -368,6 +377,12 @@ impl Settings {
         self.wish(keys::CHOICE_LATEST, ChoiceKind::parse, ChoiceKind::Access)
     }
 
+    /// Forhåndsvisninger: whether a resting focus plays DR's short preview clip (on unless switched off; junk in
+    /// the store is the default)
+    pub fn previews(&self) -> bool {
+        self.store.load::<String>(keys::PREVIEWS).as_deref() != Some("off")
+    }
+
     /// The theme's id (the web app falls back to the first theme for an unknown one)
     pub fn theme_id(&self) -> String {
         self.store.load::<String>(keys::THEME).filter(|t| THEME_CHOICES.iter().any(|c| c.value == t)).unwrap_or_else(|| THEME_CHOICES[0].value.to_string())
@@ -411,6 +426,7 @@ impl Settings {
             SettingId::Access => self.wished_access().as_str().to_string(),
             SettingId::Quality => self.wished_quality().as_str().to_string(),
             SettingId::OkOnEpisode => self.ok_on_episode().as_str().to_string(),
+            SettingId::Previews => (if self.previews() { "on" } else { "off" }).to_string(),
             SettingId::Theme => self.theme_id(),
             SettingId::About => String::new(),
         }
@@ -471,9 +487,9 @@ mod tests {
     #[test]
     fn rows_in_the_web_apps_order_with_danish_labels() {
         let labels: Vec<_> = SETTINGS.iter().map(|s| s.label).collect();
-        assert_eq!(labels, ["Live-siden", "Fjernbetjening", "Farveknapper", "Undertekster", "Tilgængelighed", "Kvalitet", "OK på et afsnit", "Tema", "Om Kanal"]);
+        assert_eq!(labels, ["Live-siden", "Fjernbetjening", "Farveknapper", "Undertekster", "Tilgængelighed", "Kvalitet", "OK på et afsnit", "Forhåndsvisninger", "Tema", "Om Kanal"]);
         let keys: Vec<_> = SETTINGS.iter().map(|s| s.key).collect();
-        assert_eq!(keys, ["livePage", "remote", "colourKeys", "subtitles", "access", "quality", "okOnEpisode", "theme", ""]);
+        assert_eq!(keys, ["livePage", "remote", "colourKeys", "subtitles", "access", "quality", "okOnEpisode", "previews", "theme", ""]);
     }
 
     #[test]
@@ -490,6 +506,8 @@ mod tests {
             assert_eq!((c.value, c.label), (v.as_str(), v.label()));
         }
         assert_eq!(QUALITY_CHOICES.len(), Quality::ALL.len());
+        let previews: Vec<_> = PREVIEW_CHOICES.iter().map(|c| (c.value, c.label)).collect();
+        assert_eq!(previews, [("on", "Til"), ("off", "Fra")]);
         assert_eq!(REMOTE_CHOICES[2].action, Some(ChoiceAction::ShowRemote));
     }
 
@@ -594,6 +612,23 @@ mod tests {
         let path = dir.join("store.json");
         Settings::new(Arc::new(Store::open(&path))).set(SettingId::OkOnEpisode, "page");
         assert!(!Settings::new(Arc::new(Store::open(&path))).ok_plays());
+    }
+
+    #[test]
+    fn previews_are_on_by_default_and_the_choice_is_kept() {
+        let store = Arc::new(Store::in_memory());
+        let s = Settings::new(store.clone());
+        assert!(s.previews());
+        assert_eq!((s.value_label(SettingId::Previews).as_str(), s.current_choice(SettingId::Previews)), ("Til", Some(0)));
+        assert_eq!(s.set(SettingId::Previews, "off"), Effect::None);
+        assert!(!s.previews());
+        assert_eq!(store.load::<String>("previews").as_deref(), Some("off"));
+        assert_eq!(s.value_label(SettingId::Previews), "Fra");
+        assert_eq!(s.set(SettingId::Previews, "sometimes"), Effect::None);
+        assert!(!s.previews());
+        // Junk in the store is the default
+        store.save("previews", &"nope");
+        assert!(s.previews());
     }
 
     #[test]

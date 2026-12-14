@@ -276,7 +276,12 @@ impl Player for GstPlayer {
                 Seek::Fast => gst::SeekFlags::FLUSH | gst::SeekFlags::KEY_UNIT,
                 Seek::Exact => gst::SeekFlags::FLUSH | gst::SeekFlags::ACCURATE,
             };
-            let _ = p.seek_simple(flags, gst::ClockTime::from_nseconds((to.max(0.0) * 1e9) as u64));
+            let sought = p.seek_simple(flags, gst::ClockTime::from_nseconds((to.max(0.0) * 1e9) as u64)).is_ok();
+            // A seek back from the end plays on without a state change on the bus (the pipeline stayed Playing): not
+            // the end any more (a preview clip loops this way)
+            if sought && self.state == PlayState::Ended {
+                self.state = PlayState::Buffering;
+            }
         }
     }
 
@@ -333,6 +338,13 @@ impl Player for GstPlayer {
         self.tracker.update(self.state, self.error.clone(), &mut out);
         self.holder.flush();
         out
+    }
+
+    fn set_muted(&mut self, on: bool) {
+        // Each load makes a new playbin3, which starts with sound
+        if let Some(p) = &self.pipeline {
+            p.set_property("mute", on);
+        }
     }
 
     fn set_video_rect(&mut self, r: VideoRect) {

@@ -178,6 +178,27 @@ by tests (`display::tests`: 50 Hz before 100 Hz, never 25 Hz, same size only, Hi
 59.94 fps, the snapped median). On a display with a 50 Hz mode at the current size, expect a 1–2 s blank while it
 switches, as with any mode change.
 
+## Preview clips (Forhåndsvisninger)
+
+A hero tile on a page of rows (Forside, Kategorier, Børn, link pages) and a detail page's backdrop play DR's short
+preview clip (`Item::preview`, about 8 s of HLS) once the focus has rested there for 1.8 s: muted, looping, in place of
+the picture, which fades out over it in 0.5 s once the first frame shows. The focus moving, the screen being left
+(a player, another section) or the section menu taking the focus stops it, and the picture is back at once. When is
+core's `clip.rs` (unit-tested); `src/screens/clip.rs` plays it; Indstillinger › Forhåndsvisninger switches it off.
+
+- **One stream at a time.** The app has one player under the window, so a clip plays only on the screens that show no
+  other video (pages of rows, detail pages), never beside the Live box, the guide's picture or a player. It starts only
+  when no address plays and stops only its own; a player pushed on top hides the screen, which stops the clip before
+  the player loads. A second, independent clip surface would need a second `AVPlayerLayer` / waylandsink holder per
+  window: not built, as one is enough for where clips show.
+- **The hole.** The video is under GPUI, so the screen leaves its spot unpainted while a clip plays: no page
+  background (the window under it is black anyway), no tile background, the focus ring drawn as a border instead of a
+  filled box, and the picture at the fading opacity. The spot is measured at layout (`ui::clip_spot`, a canvas) and
+  the app moves the player's layer there; the video's corners are square under the tile's rounded ones.
+- **Muted and looping** through the `Player` trait: `set_muted` (AVPlayer `setMuted:`, playbin3's `mute`; each load
+  starts with sound again), and the end seeks to 0 and plays (GStreamer: a seek leaves the Ended state).
+- Picture in picture (Vindue › Billede i billede) does not take a clip along.
+
 ## Linux (Wayland)
 
 **Runs on a Linux PC** (2026-12-05: CachyOS, GNOME Shell 51.2 Wayland, NVIDIA 580xx, GStreamer 1.28.9, Arch

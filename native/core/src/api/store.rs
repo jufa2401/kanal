@@ -66,6 +66,9 @@ pub mod keys {
     pub const QUALITY: &str = "quality";
     /// settings.ts: 'play' | 'page' (OK on a single title: play at once, or open its page; the TV app's)
     pub const OK_ON_EPISODE: &str = "okOnEpisode";
+    /// 'on' | 'off': DR's short preview clips on a resting hero tile and a detail page (Forhåndsvisninger; the
+    /// desktop app's, `clip.rs`)
+    pub const PREVIEWS: &str = "previews";
     /// theme id
     pub const THEME: &str = "theme";
     /// main.ts: {channels, schedules, savedAt}, Live's last known state

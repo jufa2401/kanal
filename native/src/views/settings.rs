@@ -19,6 +19,12 @@ fn row_value(settings: &Settings, id: SettingId) -> String {
     if id == SettingId::About { APP_VERSION.to_string() } else { settings.value_label(id) }
 }
 
+/// The rows the TV shows now: core's, without Forhåndsvisninger (the TV plays no preview clips yet: its one media
+/// pipeline has no muted second stream to give them, docs/vod.md "Preview clips")
+fn shown_rows(settings: &Settings) -> Vec<&'static Setting> {
+    settings.rows().into_iter().filter(|s| s.id != SettingId::Previews).collect()
+}
+
 // The web app's layout (bolli.css .bd-settings-*) x 1.5
 const TITLE_Y: i32 = 60;
 const TITLE_LINE: i32 = 72;
@@ -185,7 +191,7 @@ impl View for SettingsView {
 
     fn draw(&mut self, ctx: &mut Ctx) {
         ctx.gfx.text_in(F_TITLE, crate::settings::TITLE, PAD, TITLE_Y, TITLE_LINE, white(1.0));
-        let rows = self.settings.rows();
+        let rows = shown_rows(&self.settings);
         self.nav.row = self.nav.row.min(rows.len().saturating_sub(1));
         for (i, s) in rows.iter().enumerate() {
             let y = LIST_Y + i as i32 * (ROW_H + ROW_GAP);
@@ -210,7 +216,7 @@ impl View for SettingsView {
     }
 
     fn key(&mut self, ctx: &mut Ctx, key: Key) -> bool {
-        let rows = self.settings.rows();
+        let rows = shown_rows(&self.settings);
         let settings = self.settings.clone();
         let out = self.nav.key(&rows, |id| settings.current_choice(id), key);
         ctx.animate(Duration::from_millis(100));
@@ -240,7 +246,7 @@ mod tests {
     }
 
     fn press(s: &Settings, nav: &mut Nav, key: Key) -> Out {
-        nav.key(&s.rows(), |id| s.current_choice(id), key)
+        nav.key(&shown_rows(s), |id| s.current_choice(id), key)
     }
 
     #[test]
@@ -254,7 +260,7 @@ mod tests {
             press(&s, &mut nav, Key::Down);
         }
         // The last row is Om; Down at the bottom is used (nothing more)
-        assert_eq!(nav.row, s.rows().len() - 1);
+        assert_eq!(nav.row, shown_rows(&s).len() - 1);
         assert_eq!(press(&s, &mut nav, Key::Up), Out::Used);
         // Back and Left on the rows are the shell's
         assert_eq!(press(&s, &mut nav, Key::Back), Out::Unused);
@@ -268,7 +274,7 @@ mod tests {
         for _ in 0..5 {
             press(&s, &mut nav, Key::Down);
         }
-        assert_eq!(s.rows()[nav.row].id, SettingId::Quality);
+        assert_eq!(shown_rows(&s)[nav.row].id, SettingId::Quality);
         press(&s, &mut nav, Key::Right);
         assert_eq!(nav.choice, Some(0));
         press(&s, &mut nav, Key::Down);
@@ -301,24 +307,32 @@ mod tests {
     #[test]
     fn om_has_nothing_to_open_and_a_hidden_row_is_skipped() {
         let (s, mut nav) = rig();
-        nav.row = s.rows().len() - 1;
-        assert_eq!(s.rows()[nav.row].id, SettingId::About);
+        nav.row = shown_rows(&s).len() - 1;
+        assert_eq!(shown_rows(&s)[nav.row].id, SettingId::About);
         assert_eq!(press(&s, &mut nav, Key::Right), Out::Used);
         assert_eq!(nav.choice, None);
         // Google TV's remote has no colour keys: the row is not there to move to
         s.set(SettingId::Remote, "gtv");
-        let ids: Vec<_> = s.rows().iter().map(|r| r.id).collect();
+        let ids: Vec<_> = shown_rows(&s).iter().map(|r| r.id).collect();
         assert!(!ids.contains(&SettingId::ColourKeys));
         let mut nav = Nav { row: 1, choice: None };
         press(&s, &mut nav, Key::Down);
-        assert_eq!(s.rows()[nav.row].id, SettingId::Subtitles);
+        assert_eq!(shown_rows(&s)[nav.row].id, SettingId::Subtitles);
+    }
+
+    #[test]
+    fn forhandsvisninger_is_not_offered_on_the_tv() {
+        let (s, _) = rig();
+        assert!(s.rows().iter().any(|r| r.id == SettingId::Previews), "core has the row (the desktop shows it)");
+        assert!(!shown_rows(&s).iter().any(|r| r.id == SettingId::Previews));
+        assert_eq!(shown_rows(&s).len(), s.rows().len() - 1);
     }
 
     #[test]
     fn the_remote_choice_that_shows_the_remote_is_an_action() {
         let (s, mut nav) = rig();
         press(&s, &mut nav, Key::Down);
-        assert_eq!(s.rows()[nav.row].id, SettingId::Remote);
+        assert_eq!(shown_rows(&s)[nav.row].id, SettingId::Remote);
         press(&s, &mut nav, Key::Right);
         // On the current one (LG); the third choice is "Vis fjernbetjeningen"
         assert_eq!(nav.choice, Some(1));

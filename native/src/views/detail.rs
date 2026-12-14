@@ -14,6 +14,10 @@
 //! and adds the focused tile of a row. The held OK's panel (an episode, the buttons) also offers Markér som set / ikke
 //! set (core's `marking`; on a season's Afspil, the season). Not yet: "Log ind for at afspille" (playing needs no
 //! login here).
+//!
+//! Trailer: when DR lists a trailer for the title (core's `trailer`), a "Trailer" button comes last in the row; OK
+//! looks its page up on a worker and plays it in the on-demand player, which keeps no position for it. Without one
+//! there is no button. (Preview clips, which the desktop plays over the backdrop, are not on the TV yet: docs/vod.md.)
 
 use crate::api::catalog::{self, Item, Page, Row, RowKind, Season, format_duration};
 use crate::jobs::Pending;
@@ -32,6 +36,7 @@ use crate::views::page::LoadStatus;
 use crate::views::personal::{ListActions, ListPlan, plan_list_key};
 use crate::api::auth::text as login_text;
 use crate::views::player::VodPlayerView;
+use kanal_core::trailer;
 use std::time::{Duration, Instant};
 
 /// A start is got ready once the focus rests this long on Afspil or an episode
@@ -208,6 +213,9 @@ pub struct DetailView {
     list_toggle: Pending<Toggled>,
     /// What the page calls the title, for the removal's toast
     list_title: String,
+    /// The Trailer button (None: DR lists no trailer for the title) and the trailer's page being looked up
+    trailer_button: Option<usize>,
+    trailer_job: Pending<Option<Item>>,
     /// Where the user is in the season shown (None: no episodes)
     plan: Option<UpNext>,
     /// The page chose the season by itself (the one last watched, the next after a finished one); the user moving
@@ -248,6 +256,8 @@ impl DetailView {
             list_check: Pending::none(),
             list_toggle: Pending::none(),
             list_title: String::new(),
+            trailer_button: None,
+            trailer_job: Pending::none(),
             plan: None,
             auto_season: true,
         }
@@ -295,6 +305,10 @@ impl DetailView {
             self.buttons.add_icon(b.label(), b.icon(), mylist::widest_label());
             usize::from(first.is_some())
         });
+        self.trailer_button = trailer::button_index(&item, self.buttons.len());
+        if self.trailer_button.is_some() {
+            self.buttons.add(trailer::LABEL);
+        }
         self.play_target = first;
         if page.seasons.len() > 1 {
             let numbers: Vec<u32> = page.seasons.iter().map(|s| s.number).collect();
@@ -492,6 +506,14 @@ impl DetailView {
         ctx.act(Action::Play(Box::new(VodPlayerView::new(item, playlist))));
     }
 
+    /// OK on Trailer: its page is looked up on a worker; it plays when found (`update`)
+    fn press_trailer(&mut self, ctx: &mut Ctx) {
+        let Some(path) = self.item.as_ref().and_then(|i| trailer::first(i)).map(str::to_string) else { return };
+        if !self.trailer_job.waiting() {
+            self.trailer_job = ctx.jobs.run(move |net| trailer::resolve(net, &path));
+        }
+    }
+
     fn select_season(&mut self, ctx: &mut Ctx, index: i32) {
         let kept = usize::try_from(index).ok().and_then(|i| self.seasons.get(i)).is_some_and(|s| catalog::page_kept(&s.path));
         let now = self.now_ms(ctx);
@@ -550,6 +572,8 @@ impl View for DetailView {
 
     fn hide(&mut self, _ctx: &mut Ctx) {
         self.prepare.cancel();
+        // A trailer still being looked up does not start after the user has gone elsewhere
+        self.trailer_job = Pending::none();
     }
 
     fn update(&mut self, ctx: &mut Ctx) {
@@ -573,6 +597,15 @@ impl View for DetailView {
                 self.sync_list_button();
                 ctx.animate(Duration::from_millis(100));
             }
+        }
+        match self.trailer_job.poll() {
+            Some(Ok(Some(t))) => ctx.act(Action::Play(Box::new(VodPlayerView::new(t, Vec::new())))),
+            Some(Ok(None)) => ctx.toast("Traileren findes ikke hos DR."),
+            Some(Err(e)) => {
+                crate::log(&format!("trailer: {e}"));
+                ctx.toast("Kunne ikke hente traileren.");
+            }
+            None => {}
         }
         match self.pending.poll() {
             Some(Ok(page)) => {
@@ -733,6 +766,8 @@ impl View for DetailView {
                     Zone::Buttons => {
                         if self.list_button == Some(self.buttons.index()) {
                             self.press_list(ctx);
+                        } else if self.trailer_button == Some(self.buttons.index()) {
+                            self.press_trailer(ctx);
                         } else if let Some(t) = self.play_target.clone() {
                             self.play(ctx, t);
                         }
@@ -828,7 +863,8 @@ impl DetailView {
             return Vec::new();
         }
         if self.season {
-            let on_play = self.list_button != Some(self.buttons.index());
+            let at = Some(self.buttons.index());
+            let on_play = self.list_button != at && self.trailer_button != at;
             return match (&self.episodes, on_play) {
                 (Some(e), true) => season_marking_buttons(&e.items, series::watched),
                 _ => Vec::new(),

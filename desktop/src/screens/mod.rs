@@ -2,6 +2,7 @@
 //! state they share (the live channels, the video).
 
 pub mod account;
+pub mod clip;
 pub mod detail;
 pub mod grid;
 pub mod guide;
@@ -76,6 +77,15 @@ impl Video {
         eprintln!("kanal: load {url} at {start:.0}s");
         p.load_at(url, start)?;
         self.url = Some(url.to_string());
+        Ok(())
+    }
+
+    /// Plays a screen's preview clip from the start, muted (`clip.rs`)
+    pub fn play_clip(&mut self, url: &str) -> Result<(), String> {
+        self.play(url, 0.0)?;
+        if let Some(p) = self.player.as_mut() {
+            p.set_muted(true);
+        }
         Ok(())
     }
 
@@ -263,6 +273,10 @@ pub trait Screen {
     /// Where the video shows (None: no video on this screen; the app stops it)
     fn video_rect(&self, _vw: f32, _vh: f32) -> Option<VideoRect> {
         None
+    }
+    /// What plays is this screen's preview clip (`clip.rs`), not something the user asked to watch
+    fn clip_playing(&self) -> bool {
+        false
     }
     /// True for a full-screen player: no menu, no background
     fn full_screen(&self) -> bool {

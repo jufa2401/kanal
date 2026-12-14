@@ -12,8 +12,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::app::KanalApp;
-use crate::player::PlayState;
+use crate::player::{PlayState, VideoRect};
 use crate::screens::Live;
+use crate::screens::clip::Spot;
 use crate::theme;
 
 /// What a downloaded image is, from its first bytes
@@ -197,6 +198,34 @@ pub struct Ui<'a, 'b> {
     /// Tiles drawn now ask for their pictures (false for rows a screen knows are far from view: a page of 30+
     /// rows would otherwise ask for hundreds at once)
     pub art: bool,
+    /// The tile a preview clip plays in (the page's hero row), set by the screen around the row it is in
+    pub hole: Option<Hole>,
+}
+
+/// A tile with a preview clip under it: its picture is drawn at `alpha` over the video, it paints no background of
+/// its own, and where it lands on screen goes to `spot` (the video is put there)
+pub struct Hole {
+    pub row: usize,
+    pub col: usize,
+    pub alpha: f32,
+    pub spot: Spot,
+}
+
+/// An invisible layer over its parent that writes where the parent lands on screen (window logical px) to `spot`, for
+/// the video under it. A move (the page scrolled) asks for one more frame, so the video follows.
+pub fn clip_spot(spot: Spot) -> impl IntoElement {
+    canvas(
+        move |b, window, _| {
+            let r = VideoRect { x: f32::from(b.origin.x), y: f32::from(b.origin.y), w: f32::from(b.size.width), h: f32::from(b.size.height) };
+            if spot.get() != Some(r) {
+                spot.set(Some(r));
+                window.request_animation_frame();
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .inset_0()
 }
 
 impl Ui<'_, '_> {
@@ -325,6 +354,9 @@ pub fn tile(ui: &mut Ui, item: &Item, kind: RowKind, focused: bool, id: String, 
     let (w, h) = tile_size(kind);
     let url = art_url(item, kind);
     let image = if ui.art { ui.image(&url) } else { None };
+    // A preview clip plays under this tile: the picture fades out over it
+    let hole = ui.hole.as_ref().filter(|h| (h.row, h.col) == (row, col)).map(|h| (h.alpha, h.spot.clone()));
+    let alpha = hole.as_ref().map_or(1.0, |(a, _)| *a);
     // "Se alle" carries its text on the picture; category cards have their name in the artwork already
     let on_card = item.kind == "more";
     let no_title = on_card || kind == RowKind::Category;
@@ -334,8 +366,9 @@ pub fn tile(ui: &mut Ui, item: &Item, kind: RowKind, focused: bool, id: String, 
         .h(px(h))
         .rounded(theme::TILE_RADIUS)
         .overflow_hidden()
-        .bg(theme::tile_bg())
-        .when_some(image, |d, src| d.child(img(src).size_full().object_fit(ObjectFit::Cover)));
+        .when(hole.is_none(), |d| d.bg(theme::tile_bg()))
+        .when_some(image, |d, src| d.child(img(src).size_full().object_fit(ObjectFit::Cover).opacity(alpha)))
+        .when_some(hole.as_ref().map(|(_, s)| s.clone()), |d, spot| d.child(clip_spot(spot)));
     if on_card {
         let text = format!("{}\n{}", item.title, item.subtitle);
         frame = frame.child(
@@ -395,7 +428,12 @@ pub fn tile(ui: &mut Ui, item: &Item, kind: RowKind, focused: bool, id: String, 
                 .child(item.badge.clone()),
         );
     }
-    let ringed = div().p(theme::RING).rounded(theme::TILE_RADIUS + theme::RING).bg(if lit { theme::white(0.9) } else { theme::black(0.0) }).child(frame);
+    let ring = if lit { theme::white(0.9) } else { theme::black(0.0) };
+    // Over a clip the ring is a border (the same 3 px): a filled ring would paint over the video under the picture
+    let ringed = match hole {
+        Some(_) => div().border_3().border_color(ring).rounded(theme::TILE_RADIUS + theme::RING).child(frame),
+        None => div().p(theme::RING).rounded(theme::TILE_RADIUS + theme::RING).bg(ring).child(frame),
+    };
     let mut out = ui.hit(id, row, col).flex_none().w(px(w) + theme::RING * 2.0).flex().flex_col().gap(px(6.0)).child(ringed);
     if !no_title {
         out = out.child(

@@ -709,7 +709,9 @@ impl KanalApp {
 
     /// Picture in picture on or off (Vindue › Billede i billede, P in a player)
     pub fn toggle_pip(&mut self, cx: &mut Context<Self>) {
-        match self.video.p() {
+        // A page's preview clip is no video to take along
+        let watching = !self.top().is_some_and(|s| s.clip_playing());
+        match self.video.p().filter(|_| watching) {
             Some(p) => {
                 let on = !p.pip_active();
                 eprintln!("kanal: picture in picture {}", if on { "on" } else { "off" });
@@ -1062,7 +1064,7 @@ impl Render for KanalApp {
                 Some(s) => Some(s),
                 None => self.roots[self.section.index()].as_mut(),
             };
-            let mut ui = Ui { cx: &mut *cx, images: &mut self.images, vw, focused: !self.menu_focused, now_ms: danish_time::now_ms(), live: &self.live, video_state, art: true };
+            let mut ui = Ui { cx: &mut *cx, images: &mut self.images, vw, focused: !self.menu_focused, now_ms: danish_time::now_ms(), live: &self.live, video_state, art: true, hole: None };
             match top {
                 Some(s) => s.render(&mut ui),
                 None => div().into_any_element(),

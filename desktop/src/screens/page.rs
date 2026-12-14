@@ -8,16 +8,19 @@
 
 use kanal_core::api::catalog::{self, Item, Page, RowKind};
 use kanal_core::api::kept::{self, KEEP_MS, KEEP_ROWS, Kept};
+use kanal_core::clip;
 use kanal_core::jobs::Pending;
 use kanal_core::panel::OpenWith;
 use kanal_core::session;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
+use super::clip::Clip;
 use super::{Action, Env, RowState, Screen, tile_panel};
+use crate::player::VideoRect;
 use crate::nav::{GridFocus, Key, Move};
 use crate::theme;
-use crate::ui::{self, Scrolls, Ui};
+use crate::ui::{self, Hole, Scrolls, Ui};
 
 /// Rows below the focus that load ahead
 const LOAD_AHEAD: usize = 6;
@@ -44,6 +47,8 @@ pub struct PageScreen {
     sig: usize,
     /// The user has moved the focus or clicked: the page is not rebuilt under their hands
     touched: bool,
+    /// The focused hero tile's preview clip
+    clip: Clip,
 }
 
 impl PageScreen {
@@ -65,6 +70,7 @@ impl PageScreen {
             keep_at: None,
             sig: 0,
             touched: false,
+            clip: Clip::default(),
         }
     }
 
@@ -183,6 +189,18 @@ impl PageScreen {
         Some((row, row.items.get(c)?))
     }
 
+    /// The clip of the tile the focus is on: a hero tile's, when Forhåndsvisninger is on
+    fn wanted_clip(&self) -> Option<String> {
+        let (row, item) = self.focused()?;
+        (row.kind() == RowKind::Hero).then(|| clip::of(item, session::settings().previews()).map(str::to_string)).flatten()
+    }
+
+    /// The clip follows the focus (at once after a key or the mouse, so it never shows on the tile the focus left)
+    fn follow_clip(&mut self, env: &mut Env) -> bool {
+        let want = self.wanted_clip();
+        self.clip.update(want.as_deref(), env)
+    }
+
     fn open_focused(&mut self, env: &mut Env) {
         if let Some((row, item)) = self.focused() {
             let act = Action::OpenIn(item.clone(), row.row.list);
@@ -206,8 +224,9 @@ impl Screen for PageScreen {
         }
     }
 
-    fn hide(&mut self, _env: &mut Env) {
+    fn hide(&mut self, env: &mut Env) {
         self.shown = false;
+        self.clip.leave(env);
         // A page with other rows than the stored one is built now that nobody sees it
         self.rebuild();
     }
@@ -260,6 +279,7 @@ impl Screen for PageScreen {
                 self.keep_now();
             }
         }
+        changed |= self.follow_clip(env);
         changed
     }
 
@@ -280,6 +300,7 @@ impl Screen for PageScreen {
             Key::Left | Key::Right | Key::Up | Key::Down => match self.focus.key(key, &self.lengths()) {
                 Move::Moved => {
                     self.scroll_to_focus();
+                    self.follow_clip(env);
                     true
                 }
                 Move::Edge => true,
@@ -292,15 +313,17 @@ impl Screen for PageScreen {
     fn click(&mut self, row: usize, col: usize, _double: bool, env: &mut Env) {
         self.touched = true;
         self.focus.set(row, col);
+        self.follow_clip(env);
         self.open_focused(env);
     }
 
-    fn hover(&mut self, row: usize, col: usize, _env: &mut Env) -> bool {
+    fn hover(&mut self, row: usize, col: usize, env: &mut Env) -> bool {
         if self.focus.get() == (row, col) {
             return false;
         }
         self.touched = true;
         self.focus.set(row, col);
+        self.follow_clip(env);
         true
     }
 
@@ -333,7 +356,20 @@ impl Screen for PageScreen {
         }
     }
 
+    fn video_rect(&self, _vw: f32, _vh: f32) -> Option<VideoRect> {
+        self.clip.rect()
+    }
+
+    fn clip_playing(&self) -> bool {
+        self.clip.on()
+    }
+
+    fn tick_ms(&self) -> u64 {
+        self.clip.tick_ms().unwrap_or(1000)
+    }
+
     fn render(&mut self, ui: &mut Ui) -> AnyElement {
+        self.clip.focused = ui.focused;
         let mut page = div().id("page").size_full().overflow_y_scroll().restrict_scroll_to_axis().track_scroll(&self.page_scroll).flex().flex_col().gap(px(28.0)).pt(px(8.0)).pb(px(48.0));
         if let Some(s) = &self.status {
             page = page.child(ui::note(s.clone()));
@@ -351,10 +387,14 @@ impl Screen for PageScreen {
             }
             // The hero row's name is DR's internal one ("DRTV Hero Monday 06.00"): no heading, as in the web app
             let title = if r.kind() == RowKind::Hero { "" } else { r.row.title.as_str() };
+            // The focused hero tile shows its clip through its picture
+            ui.hole = (fr == i && self.clip.on()).then(|| Hole { row: fr, col: fc, alpha: self.clip.alpha(), spot: self.clip.spot.clone() });
             page = page.child(ui::strip(ui, title, &r.items, r.kind(), i, (fr == i).then_some(fc), &scroll, "pg"));
+            ui.hole = None;
         }
         ui.art = true;
-        div().size_full().bg(theme::bg()).child(page).into_any_element()
+        // (The window under the page is black: with no background of its own the clip shows where the tile lets it)
+        div().size_full().when(!self.clip.on(), |d| d.bg(theme::bg())).child(page).into_any_element()
     }
 }
 

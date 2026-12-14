@@ -1,6 +1,6 @@
 //! Indstillinger (src/dr/views/settings.ts, the TV's views/settings.rs) on core's settings: Live-siden, Undertekster,
-//! Tilgængelighed, Kvalitet, OK på et afsnit, Tema and Om, saved in the store at once (the players read the same
-//! wishes, the tiles read OK på et afsnit when they are clicked). The TV remote's rows (Fjernbetjening, Farveknapper)
+//! Tilgængelighed, Kvalitet, OK på et afsnit, Forhåndsvisninger (preview clips: `clip.rs`), Tema and Om, saved in
+//! the store at once (the players read the same wishes, the tiles read OK på et afsnit when they are clicked). The TV remote's rows (Fjernbetjening, Farveknapper)
 //! are left out: the desktop has a keyboard and a mouse. The desktop adds its own row, Tilpas skærmens Hz
 //! (`crate::display`), kept in the store beside core's, and a distribution build (`h264-cisco`) the switch for Cisco's
 //! OpenH264, Forhåndsvisning ved spoling (`crate::codec`), with Cisco's attribution under it.
@@ -333,7 +333,7 @@ mod tests {
     #[test]
     fn the_tv_remotes_rows_are_left_out_and_ok_pa_et_afsnit_is_shown() {
         let ids: Vec<SettingId> = shown_settings().iter().map(|s| s.id).collect();
-        assert_eq!(ids, vec![SettingId::LivePage, SettingId::Subtitles, SettingId::Access, SettingId::Quality, SettingId::OkOnEpisode, SettingId::Theme, SettingId::About]);
+        assert_eq!(ids, vec![SettingId::LivePage, SettingId::Subtitles, SettingId::Access, SettingId::Quality, SettingId::OkOnEpisode, SettingId::Previews, SettingId::Theme, SettingId::About]);
     }
 
     #[test]
@@ -346,12 +346,14 @@ mod tests {
     #[test]
     fn match_hz_follows_kvalitet_and_is_on_by_default() {
         let labels: Vec<&str> = rows().iter().map(|r| r.label()).collect();
-        let mut want = vec!["Live-siden", "Undertekster", "Tilgængelighed", "Kvalitet", "Tilpas skærmens Hz", "OK på et afsnit", "Tema", "Om Kanal"];
+        let mut want = vec!["Live-siden", "Undertekster", "Tilgængelighed", "Kvalitet", "Tilpas skærmens Hz", "OK på et afsnit", "Forhåndsvisninger", "Tema", "Om Kanal"];
         if crate::decoder::offered() {
             want.insert(5, "Videoafkodning");
         }
         if crate::codec::offered() {
-            want.insert(want.len() - 2, "Forhåndsvisning ved spoling (OpenH264 fra Cisco)");
+            // Right after Kvalitet's own rows, as `rows` puts it
+            let at = want.iter().position(|l| *l == "OK på et afsnit").unwrap_or(want.len());
+            want.insert(at, "Forhåndsvisning ved spoling (OpenH264 fra Cisco)");
         }
         assert_eq!(labels, want);
         // The store is the in-memory one in tests

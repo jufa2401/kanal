@@ -125,6 +125,11 @@ impl ButtonRow {
         self.active = active;
     }
 
+    /// How many buttons there are
+    pub fn len(&self) -> usize {
+        self.labels.len()
+    }
+
     /// The focused button
     pub fn index(&self) -> usize {
         self.index

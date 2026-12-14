@@ -16,6 +16,8 @@ mod app;
 mod datadir;
 mod dr;
 mod keys;
+// The TV's glibc lacks the libm calls newer Rust emits for f32/f64 min/max (host tests build it too)
+mod libm_c23;
 mod lifecycle;
 mod luna;
 mod media;

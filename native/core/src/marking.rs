@@ -238,7 +238,7 @@ mod tests {
         if logged_in {
             let now = crate::api::auth::now_ms();
             let t = |v: &str| Token { value: v.into(), issued: now, expires: now + 48 * 3600_000, refreshable: true };
-            store.save(keys::SESSION, &Session { refresh_token: "r".into(), account: Some(t("acc")), profile: Some(t("prof")), profile_id: "p".into(), name: "J".into(), platform: None });
+            store.save(keys::SESSION, &Session { refresh_token: "r".into(), account: Some(t("acc")), profile: Some(t("prof")), profile_id: "p".into(), name: "J".into(), api: crate::api::auth::API.into() });
         }
         let http = Arc::new(MockHttp::new());
         (Account::new(Auth::new(store, http.clone())), http)

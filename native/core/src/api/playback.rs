@@ -1,16 +1,20 @@
 //! The streams of a programme or episode, and the user's choices among them (ports of `src/dr/api/playback.ts`
 //! and `src/dr/player/choices.ts`, plus the stream selection of `src/dr/player/vod-player.ts`).
 //!
-//! DR's `GET /account/items/{id}/videos` (account token, device hbbtv, HD-1080) lists the versions of a title:
+//! DR's new backend (`auth::API`, issue #1): `GET /account/items/{uuid}/videos` (account token, device hbbtv,
+//! HD-1080) lists the versions of a title:
 //!  - HLS v6 with fMP4 segments and audio as a separate track, up to 1080p50 (`Version::hls`)
 //!  - a progressive MP4 (`mp4`)
 //!  - for some titles also SpokenSubtitles (subtitles read aloud), AudioDescription (synstolkning) and
 //!    SignLanguage (tegnsprog) versions
 //!  - a programme still on air: HLS v3 with TS segments from the channel's live archive (`ts`)
 //!  - WebVTT subtitle files: foreign-language parts only, and Danish for everything
+//!  - time codes of the intro, the summary ("previously on") and the end credits of some titles (`Playback::intro`,
+//!    `summary`, `credits`)
 //! Some versions are HLS only with AES-128 encrypted segments; an unencrypted version is taken first if DR has
-//! both. Without a login the same list is available from `/items/{id}/videos?...sub=Anonymous` (an addition to
-//! the web app, which requires a login; verified to answer without a token).
+//! both. Without a login there is no playback: the new backend's `/items/{uuid}/videos` answers `sub=Anonymous2`
+//! with 400 "Cannot find the free offer" and `sub=Anonymous` with "not allowed" (2026-12-14), so a logged-out
+//! lookup fails at once with `auth::text::LOGIN_TO_PLAY` (`Failure::of_fetch`), asking DR nothing.
 //!
 //! Threading: everything that takes an `Http` blocks on the network: call it from a worker thread, never the
 //! UI thread. The pure functions (parsing, choosing) are cheap.
@@ -23,9 +27,8 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-pub const API: &str = "https://production.dr-massive.com/api";
-const VIDEOS: &str = "delivery=stream%2Cprogressive&resolution=HD-1080&device=hbbtv&sub=Registered&lang=da";
-const VIDEOS_ANONYMOUS: &str = "delivery=stream%2Cprogressive&resolution=HD-1080&device=hbbtv&sub=Anonymous&lang=da";
+pub const API: &str = crate::api::auth::API;
+const VIDEOS: &str = "delivery=stream%2Cprogressive&resolution=HD-1080&device=hbbtv&sub=Registered&lang=da&geoLocation=dk";
 /// Stream addresses are good for a while; a new play asks again after this
 pub const VIDEOS_TTL: Duration = Duration::from_secs(2 * 60);
 
@@ -98,10 +101,6 @@ pub trait Session {
     fn profile_token(&self) -> Option<String>;
     /// Renews the login after a 401; false when it could not
     fn renew(&self) -> bool;
-    /// The account token of DR's new platform (`auth::PLATFORM_API`); None: look streams up on the old API only
-    fn platform_token(&self) -> Option<String> {
-        None
-    }
 }
 
 /// Not logged in
@@ -113,6 +112,23 @@ impl Session for NoLogin {
     }
     fn profile_token(&self) -> Option<String> {
         None
+    }
+    fn renew(&self) -> bool {
+        false
+    }
+}
+
+/// Logged in with fixed tokens ("ACC", "PROF"), for the crate's tests
+#[cfg(test)]
+pub struct TestLogin;
+
+#[cfg(test)]
+impl Session for TestLogin {
+    fn account_token(&self) -> Option<String> {
+        Some("ACC".into())
+    }
+    fn profile_token(&self) -> Option<String> {
+        Some("PROF".into())
     }
     fn renew(&self) -> bool {
         false
@@ -165,11 +181,41 @@ pub struct Playback {
     /// Tegnsprog: with a sign language interpreter
     pub signed: Version,
     pub subtitles: Vec<Subtitle>,
+    /// DR's time codes (seconds from the start, start and end): the intro, for a "skip intro" (not used yet)
+    pub intro: Option<(f64, f64)>,
+    /// The summary of earlier episodes ("previously on"; not used yet)
+    pub summary: Option<(f64, f64)>,
+    /// The end credits (DR's "EndCredit"; not used yet)
+    pub credits: Option<(f64, f64)>,
 }
 
 /// An encrypted version (DR's `drm` field is anything but "None")
 fn labelled(v: &Value) -> bool {
     v["drm"].as_str().is_some_and(|d| !d.is_empty() && d != "None")
+}
+
+/// Seconds of one of DR's times: a number of seconds (as in DR's replies, `{"startTime":0,"endTime":25,"duration":25,
+/// "timeCodeType":"Intro"}`), or, to be safe, "HH:MM:SS(.fff)" / "MM:SS"
+fn seconds_of(v: &Value) -> Option<f64> {
+    if let Some(n) = v.as_f64() {
+        return Some(n);
+    }
+    let text = v.as_str()?.trim();
+    if text.is_empty() || text.split(':').count() > 3 {
+        return None;
+    }
+    text.split(':').try_fold(0.0, |acc, part| Some(acc * 60.0 + part.parse::<f64>().ok().filter(|n| *n >= 0.0)?))
+}
+
+/// The first `timeCodes` entry of the kind ("Intro", "Summary") in any version, as (start, end) seconds
+fn time_code(list: &[&Value], kind: &str) -> Option<(f64, f64)> {
+    list.iter().flat_map(|v| v["timeCodes"].as_array().into_iter().flatten()).find_map(|t| {
+        if t["timeCodeType"].as_str() != Some(kind) {
+            return None;
+        }
+        let (start, end) = (seconds_of(&t["startTime"])?, seconds_of(&t["endTime"])?);
+        (end > start).then_some((start, end))
+    })
 }
 
 /// The reply of `/videos` as DR sends it: a JSON array of versions. Anything else gives an empty `Playback`.
@@ -211,67 +257,15 @@ pub fn to_playback(raw: &Value) -> Playback {
             }
         }
     }
+    out.intro = time_code(&list, "Intro");
+    out.summary = time_code(&list, "Summary");
+    out.credits = time_code(&list, "EndCredit");
     out
 }
 
-pub fn videos_url(item_id: &str, logged_in: bool) -> String {
-    if logged_in {
-        format!("{API}/account/items/{item_id}/videos?{VIDEOS}")
-    } else {
-        format!("{API}/items/{item_id}/videos?{VIDEOS_ANONYMOUS}")
-    }
-}
-
-const PLATFORM_VIDEOS: &str = "delivery=stream%2Cprogressive&resolution=HD-1080&device=hbbtv&sub=Registered&lang=da&geoLocation=dk";
-
-/// The item's watch path on the old API (`/se/<slug>_<id>`), which the new platform's pages share
-pub fn old_item_url(item_id: &str) -> String {
-    format!("{}/items/{item_id}?device=web_browser&lang=da", crate::api::catalog::API)
-}
-
-/// The new platform's page of a watch path: its first entry's item carries the UUID
-pub fn platform_page_url(watch_path: &str) -> String {
-    format!("{}/page?device=hbbtv&lang=da&geoLocation=dk&sub=Anonymous2&path={}", crate::api::auth::PLATFORM_API, crate::api::http::url_encode(watch_path))
-}
-
-pub fn platform_videos_url(uuid: &str) -> String {
-    format!("{}/account/items/{uuid}/videos?{PLATFORM_VIDEOS}", crate::api::auth::PLATFORM_API)
-}
-
-fn get_json(http: &dyn Http, url: &str) -> Result<Value, HttpError> {
-    let text = http.get(url, None)?;
-    serde_json::from_str(&text).map_err(|e| HttpError { status: 0, message: format!("{url}: {e}") })
-}
-
-/// The new platform's UUID of an old item id (numeric ids map for good: kept for the app's life). Two lookups the
-/// first time: the item's watch path on the old API, then that path's page on the new one; the two must agree on
-/// the programme (`customId`, DR's production urn), so a re-used path never plays another title. Blocks.
-pub fn platform_id(http: &dyn Http, item_id: &str) -> Result<String, HttpError> {
-    static IDS: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
-    if let Some(uuid) = IDS.lock().unwrap().as_ref().and_then(|m| m.get(item_id)) {
-        return Ok(uuid.clone());
-    }
-    let missing = |what: &str| HttpError { status: 404, message: format!("{item_id}: {what}") };
-    let old = get_json(http, &old_item_url(item_id))?;
-    let path = ["watchPath", "path"].iter().filter_map(|k| old[*k].as_str()).find(|p| !p.is_empty()).ok_or_else(|| missing("no path on the old API"))?;
-    let page = get_json(http, &platform_page_url(path))?;
-    let item = &page["entries"][0]["item"];
-    let uuid = item["id"].as_str().filter(|id| !id.is_empty()).ok_or_else(|| missing("no item on the new platform's page"))?;
-    let (was, is) = (old["customId"].as_str().unwrap_or(""), item["customId"].as_str().unwrap_or(""));
-    if !was.is_empty() && !is.is_empty() && was != is {
-        return Err(missing(&format!("the new platform's page is of another programme ({is}, not {was})")));
-    }
-    IDS.lock().unwrap().get_or_insert_with(HashMap::new).insert(item_id.to_string(), uuid.to_string());
-    Ok(uuid.to_string())
-}
-
-/// The streams of an item on DR's new platform, with its token. Blocks.
-pub fn fetch_platform_playback(http: &dyn Http, session: &dyn Session, item_id: &str) -> Result<Playback, HttpError> {
-    let uuid = platform_id(http, item_id)?;
-    let url = platform_videos_url(&uuid);
-    let text = with_renew(session, || http.get(&url, session.platform_token().as_deref()))?;
-    let json: Value = serde_json::from_str(&text).map_err(|e| HttpError { status: 0, message: format!("{url}: {e}") })?;
-    Ok(to_playback(&json))
+/// The versions of a title (its new backend's UUID), asked with the account token
+pub fn videos_url(item_id: &str) -> String {
+    format!("{API}/account/items/{}/videos?{VIDEOS}", crate::api::http::url_encode(item_id))
 }
 
 impl Playback {
@@ -281,18 +275,14 @@ impl Playback {
     }
 }
 
-/// Playback info for an item id. With the new platform's token, from there first (the old API's addresses are gone
-/// for some titles); that failing or empty, or without the token: the old API, with the account token when logged
-/// in, else anonymously. Blocks.
+/// Playback info for an item id (a UUID of the new backend), with the account token. Logged out: Err with
+/// `auth::text::LOGIN_TO_PLAY` as its message (status 401), without asking DR (the new backend has no playback
+/// without a login). Blocks.
 pub fn fetch_playback(http: &dyn Http, session: &dyn Session, item_id: &str) -> Result<Playback, HttpError> {
-    if session.platform_token().is_some() {
-        match fetch_platform_playback(http, session, item_id) {
-            Ok(p) if !p.is_empty() => return Ok(p),
-            Ok(_) => crate::log(&format!("playback {item_id}: the new platform lists no stream, asking the old API")),
-            Err(e) => crate::log(&format!("playback {item_id}: new platform: {}, asking the old API", e.message)),
-        }
+    if session.account_token().is_none() {
+        return Err(HttpError { status: 401, message: crate::api::auth::text::LOGIN_TO_PLAY.into() });
     }
-    let url = videos_url(item_id, session.account_token().is_some());
+    let url = videos_url(item_id);
     let text = with_renew(session, || http.get(&url, session.account_token().as_deref()))?;
     let json: Value = serde_json::from_str(&text).map_err(|e| HttpError { status: 0, message: format!("{url}: {e}") })?;
     Ok(to_playback(&json))
@@ -306,7 +296,7 @@ pub struct PlaybackCache {
 
 impl PlaybackCache {
     pub fn get(&self, http: &dyn Http, session: &dyn Session, item_id: &str) -> Result<Playback, HttpError> {
-        let key = format!("{}{}", videos_url(item_id, session.account_token().is_some()), if session.platform_token().is_some() { "#platform" } else { "" });
+        let key = videos_url(item_id);
         if let Some((at, p)) = self.entries.lock().unwrap().get(&key) {
             if at.elapsed() < VIDEOS_TTL {
                 return Ok(p.clone());
@@ -339,8 +329,10 @@ pub fn report_position(http: &dyn Http, session: &dyn Session, item_id: &str, se
 }
 
 pub fn report_url(item_id: &str, seconds: f64) -> String {
+    // Unverified on the new backend (issue #1)
     format!(
-        "{API}/account/profile/watched/{item_id}?position={}&segments=drtv%2Coptedin&lang=da&device=web_browser&sub=Registered",
+        "{API}/account/profile/watched/{}?position={}&segments=drtv%2Coptedin&lang=da&device=web_browser&sub=Registered&geoLocation=dk",
+        crate::api::http::url_encode(item_id),
         seconds.max(0.0).floor() as u64
     )
 }
@@ -636,6 +628,11 @@ impl Failure {
     }
     pub fn fetch() -> Failure {
         Failure { message: FAIL_FETCH.into(), retryable: true }
+    }
+    /// What a failed `fetch_playback` (its error message) shows: "Log ind for at afspille" when logged out (no retry
+    /// helps), else `fetch()`
+    pub fn of_fetch(message: &str) -> Failure {
+        if message == crate::api::auth::text::LOGIN_TO_PLAY { Failure { message: message.into(), retryable: false } } else { Failure::fetch() }
     }
     pub fn play() -> Failure {
         Failure { message: FAIL_PLAY.into(), retryable: true }
@@ -1050,128 +1047,36 @@ mod tests {
 
     const VIDEOS_JSON: &str = r#"[{"accessService":"StandardVideo","format":"video/hls","containerFormat":"FMP4","url":"https://x/h.m3u8","drm":"None"}]"#;
 
+    const UUID: &str = "a33b651b-f7c8-4082-9001-df9fde8bee44";
+
     #[test]
-    fn fetch_anonymous_and_logged_in_urls() {
-        let anon = videos_url("123", false);
-        assert_eq!(anon, "https://production.dr-massive.com/api/items/123/videos?delivery=stream%2Cprogressive&resolution=HD-1080&device=hbbtv&sub=Anonymous&lang=da");
-        let logged = videos_url("123", true);
-        assert!(logged.starts_with("https://production.dr-massive.com/api/account/items/123/videos?delivery=stream%2Cprogressive&resolution=HD-1080&device=hbbtv&sub=Registered"));
-        let http = Fake::new(&[(&anon, VIDEOS_JSON)]);
-        let p = fetch_playback(&http, &NoLogin, "123").unwrap();
+    fn the_lookup_is_on_the_new_backend_by_uuid_with_the_account_token() {
+        let url = videos_url(UUID);
+        assert_eq!(url, "https://api.drtv-platform.dr.dk/api/account/items/a33b651b-f7c8-4082-9001-df9fde8bee44/videos?delivery=stream%2Cprogressive&resolution=HD-1080&device=hbbtv&sub=Registered&lang=da&geoLocation=dk");
+        let http = Fake::new(&[(&url, VIDEOS_JSON)]);
+        let p = fetch_playback(&http, &TestLogin, UUID).unwrap();
         assert_eq!(p.standard.hls, "https://x/h.m3u8");
-        assert_eq!(http.asked.borrow()[0].1, None);
-    }
-
-    /// Different account and profile tokens, to see which one a call sends
-    struct TwoTokens;
-
-    impl Session for TwoTokens {
-        fn account_token(&self) -> Option<String> {
-            Some("ACC".into())
-        }
-        fn profile_token(&self) -> Option<String> {
-            Some("PROF".into())
-        }
-        fn renew(&self) -> bool {
-            false
-        }
-    }
-
-    #[test]
-    fn logged_in_lookup_is_the_web_apps_with_the_account_token_logged_out_is_anonymous() {
-        // playback.ts: GET /account/items/{id}/videos?<VIDEOS> with the ACCOUNT token
-        let logged = "https://production.dr-massive.com/api/account/items/7/videos?delivery=stream%2Cprogressive&resolution=HD-1080&device=hbbtv&sub=Registered&lang=da";
-        let anon = "https://production.dr-massive.com/api/items/7/videos?delivery=stream%2Cprogressive&resolution=HD-1080&device=hbbtv&sub=Anonymous&lang=da";
-        let http = Fake::new(&[(logged, VIDEOS_JSON), (anon, VIDEOS_JSON)]);
-        fetch_playback(&http, &TwoTokens, "7").unwrap();
-        fetch_playback(&http, &NoLogin, "7").unwrap();
-        let asked = http.asked.borrow();
-        assert_eq!(asked[0], (logged.to_string(), Some("ACC".to_string())));
-        assert_eq!(asked[1], (anon.to_string(), None));
-        drop(asked);
+        assert_eq!(http.asked.borrow()[0], (url.clone(), Some("ACC".to_string())));
         // The position report is the profile's: the profile token
-        report_position(&http, &TwoTokens, "7", 10.0).unwrap();
+        report_position(&http, &TestLogin, UUID, 10.0).unwrap();
         assert_eq!(http.puts.borrow()[0].1.as_deref(), Some("PROF"));
-        // A logged-in and a logged-out look are kept apart in the 2 minute cache
-        let cache = PlaybackCache::default();
-        cache.get(&http, &NoLogin, "7").unwrap();
-        cache.get(&http, &TwoTokens, "7").unwrap();
-        cache.get(&http, &TwoTokens, "7").unwrap();
-        let urls: Vec<_> = http.asked.borrow().iter().skip(2).map(|a| a.0.clone()).collect();
-        assert_eq!(urls, [anon, logged]);
-    }
-
-    /// Logged in with a token of the new platform too
-    struct Platform;
-
-    impl Session for Platform {
-        fn account_token(&self) -> Option<String> {
-            Some("ACC".into())
-        }
-        fn profile_token(&self) -> Option<String> {
-            Some("PROF".into())
-        }
-        fn renew(&self) -> bool {
-            false
-        }
-        fn platform_token(&self) -> Option<String> {
-            Some("PLAT".into())
-        }
-    }
-
-    const NEW_VIDEOS_JSON: &str = r#"[{"accessService":"StandardVideo","format":"video/hls","containerFormat":"FMP4","url":"https://new/h.m3u8","drm":"None"}]"#;
-
-    /// The old API's item and the new platform's page of its watch path (`custom`: the page's programme urn)
-    fn platform_pages(id: &str, custom: &str) -> Vec<(String, String)> {
-        let path = format!("/se/titel_{id}");
-        vec![
-            (old_item_url(id), format!(r#"{{"id":"{id}","path":"/episode/titel_{id}","watchPath":"{path}","customId":"urn:x:{id}"}}"#)),
-            (platform_page_url(&path), format!(r#"{{"entries":[{{"item":{{"id":"uuid-{id}","customId":"{custom}"}}}}]}}"#)),
-            (platform_videos_url(&format!("uuid-{id}")), NEW_VIDEOS_JSON.into()),
-            (videos_url(id, true), VIDEOS_JSON.into()),
-        ]
-    }
-
-    fn fake_of(pages: &[(String, String)]) -> Fake {
-        Fake::new(&pages.iter().map(|(u, b)| (u.as_str(), b.as_str())).collect::<Vec<_>>())
     }
 
     #[test]
-    fn with_the_new_platforms_token_streams_come_from_there_by_uuid() {
-        assert_eq!(platform_page_url("/se/a_1"), "https://api.drtv-platform.dr.dk/api/page?device=hbbtv&lang=da&geoLocation=dk&sub=Anonymous2&path=%2Fse%2Fa_1");
-        assert_eq!(platform_videos_url("u"), "https://api.drtv-platform.dr.dk/api/account/items/u/videos?delivery=stream%2Cprogressive&resolution=HD-1080&device=hbbtv&sub=Registered&lang=da&geoLocation=dk");
-        let http = fake_of(&platform_pages("9101", "urn:x:9101"));
-        let p = fetch_playback(&http, &Platform, "9101").unwrap();
-        assert_eq!(p.standard.hls, "https://new/h.m3u8");
-        let asked = http.asked.borrow().clone();
-        assert_eq!(asked.last().unwrap(), &(platform_videos_url("uuid-9101"), Some("PLAT".to_string())));
-        // The id's UUID is kept: the next lookup asks only for the videos
-        fetch_playback(&http, &Platform, "9101").unwrap();
-        assert_eq!(http.asked.borrow().len(), asked.len() + 1);
-        // Without the token: the old API, as before
-        let http = fake_of(&platform_pages("9102", "urn:x:9102"));
-        assert_eq!(fetch_playback(&http, &TwoTokens, "9102").unwrap().standard.hls, "https://x/h.m3u8");
-        assert_eq!(http.asked.borrow().len(), 1);
-    }
-
-    #[test]
-    fn the_old_api_is_asked_when_the_new_platform_fails_or_has_another_programme() {
-        // The new platform's page is of another programme: not played from there
-        let http = fake_of(&platform_pages("9103", "urn:x:other"));
-        assert_eq!(fetch_playback(&http, &Platform, "9103").unwrap().standard.hls, "https://x/h.m3u8");
-        // Its videos failing
-        let mut pages = platform_pages("9104", "urn:x:9104");
-        pages.retain(|(u, _)| *u != platform_videos_url("uuid-9104"));
-        assert_eq!(fetch_playback(&fake_of(&pages), &Platform, "9104").unwrap().standard.hls, "https://x/h.m3u8");
-        // Listing nothing
-        let mut pages = platform_pages("9105", "urn:x:9105");
-        pages[2].1 = "[]".into();
-        assert_eq!(fetch_playback(&fake_of(&pages), &Platform, "9105").unwrap().standard.hls, "https://x/h.m3u8");
+    fn logged_out_there_is_no_playback_and_dr_is_not_asked() {
+        let http = Fake::new(&[(&videos_url(UUID), VIDEOS_JSON)]);
+        let e = fetch_playback(&http, &NoLogin, UUID).unwrap_err();
+        assert_eq!((e.status, e.message.as_str()), (401, "Log ind for at afspille"));
+        assert!(PlaybackCache::default().get(&http, &NoLogin, UUID).is_err());
+        assert!(http.asked.borrow().is_empty());
+        // What the player shows: that, without a retry; other failures are the usual one
+        assert_eq!(Failure::of_fetch(&e.message), Failure { message: "Log ind for at afspille".into(), retryable: false });
+        assert_eq!(Failure::of_fetch("x: HTTP 500"), Failure::fetch());
     }
 
     #[test]
     fn fetch_renews_once_after_401() {
-        let url = videos_url("9", true);
+        let url = videos_url("9");
         let http = Fake::new(&[(&url, VIDEOS_JSON)]);
         *http.stale.borrow_mut() = true;
         let login = Login { token: RefCell::new("old".into()), renewed: RefCell::new(0) };
@@ -1184,31 +1089,51 @@ mod tests {
 
     #[test]
     fn fetch_errors() {
-        let url = videos_url("1", false);
+        let url = videos_url("1");
         let bad = Fake::new(&[(&url, "not json")]);
-        assert!(fetch_playback(&bad, &NoLogin, "1").is_err());
+        assert!(fetch_playback(&bad, &TestLogin, "1").is_err());
         let missing = Fake::new(&[]);
-        assert_eq!(fetch_playback(&missing, &NoLogin, "1").unwrap_err().status, 404);
+        assert_eq!(fetch_playback(&missing, &TestLogin, "1").unwrap_err().status, 404);
     }
 
     #[test]
     fn cache_keeps_for_ttl() {
-        let url = videos_url("5", false);
+        let url = videos_url("5");
         let http = Fake::new(&[(&url, VIDEOS_JSON)]);
         let cache = PlaybackCache::default();
-        cache.get(&http, &NoLogin, "5").unwrap();
-        cache.get(&http, &NoLogin, "5").unwrap();
+        cache.get(&http, &TestLogin, "5").unwrap();
+        cache.get(&http, &TestLogin, "5").unwrap();
         assert_eq!(http.asked.borrow().len(), 1);
         cache.clear();
-        cache.get(&http, &NoLogin, "5").unwrap();
+        cache.get(&http, &TestLogin, "5").unwrap();
         assert_eq!(http.asked.borrow().len(), 2);
+    }
+
+    #[test]
+    fn time_codes_of_the_intro_and_the_summary() {
+        let raw = json!([
+            {"accessService": "StandardVideo", "format": "video/hls", "containerFormat": "FMP4", "url": "https://x/h.m3u8", "drm": "None",
+             "timeCodes": [{"startTime": 0, "endTime": 41.5, "timeCodeType": "Summary"}, {"startTime": "00:00:42", "endTime": "00:01:30.500", "timeCodeType": "Intro"},
+                           {"duration": 33, "endTime": 1779, "startTime": 1746, "timeCodeType": "EndCredit"}]}
+        ]);
+        let p = to_playback(&raw);
+        assert_eq!((p.intro, p.summary, p.credits), (Some((42.0, 90.5)), Some((0.0, 41.5)), Some((1746.0, 1779.0))));
+        assert_eq!(p.standard.hls, "https://x/h.m3u8");
+        // None, unknown kinds, unreadable or empty spans: nothing
+        assert_eq!(to_playback(&json!([{"accessService": "StandardVideo", "format": "video/mp4", "url": "u"}])).intro, None);
+        let odd = json!([{"accessService": "StandardVideo", "format": "video/mp4", "url": "u", "timeCodes": [
+            {"startTime": 5, "endTime": 5, "timeCodeType": "Intro"}, {"startTime": "x", "endTime": 9, "timeCodeType": "Intro"}, {"startTime": 1, "endTime": 9, "timeCodeType": "Credits"}]}]);
+        assert_eq!((to_playback(&odd).intro, to_playback(&odd).summary), (None, None));
+        assert_eq!(seconds_of(&json!("01:02:03")), Some(3723.0));
+        assert_eq!(seconds_of(&json!("2:05")), Some(125.0));
+        assert_eq!(seconds_of(&json!("1:2:3:4")), None);
     }
 
     #[test]
     fn report_position_url_and_login() {
         assert_eq!(
-            report_url("77", 123.9),
-            "https://production.dr-massive.com/api/account/profile/watched/77?position=123&segments=drtv%2Coptedin&lang=da&device=web_browser&sub=Registered"
+            report_url(UUID, 123.9),
+            "https://api.drtv-platform.dr.dk/api/account/profile/watched/a33b651b-f7c8-4082-9001-df9fde8bee44?position=123&segments=drtv%2Coptedin&lang=da&device=web_browser&sub=Registered&geoLocation=dk"
         );
         let http = Fake::new(&[]);
         assert_eq!(report_position(&http, &NoLogin, "77", 5.0).unwrap_err().status, 401);

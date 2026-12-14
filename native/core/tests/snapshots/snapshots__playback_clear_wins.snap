@@ -33,4 +33,17 @@ Playback {
             url: "https://cdn-19.example.invalid/all/clear/none/a1/0000000000000000000000a1/00000000001/subtitles/HardOfHearing-Testserie_TEST-0001_FullHD_16x9_VideoMain.vtt",
         },
     ],
+    intro: Some(
+        (
+            0.0,
+            25.0,
+        ),
+    ),
+    summary: None,
+    credits: Some(
+        (
+            1746.0,
+            1779.0,
+        ),
+    ),
 }

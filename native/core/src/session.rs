@@ -103,9 +103,6 @@ impl playback::Session for LoginSession {
         s.auth.renew();
         s.auth.is_logged_in()
     }
-    fn platform_token(&self) -> Option<String> {
-        get()?.auth.platform_token()
-    }
 }
 
 // ---- items and list changes
@@ -217,10 +214,10 @@ mod tests {
     #[test]
     fn events_and_lists_convert() {
         let ev = account::to_item(&json!({"id": 9, "type": "event", "eventStartDate": "2027-01-15T10:00:00Z", "eventEndDate": "2027-01-15T12:00:00Z",
-            "vodItemWatchPath": "/se/x_1234", "customFields": {"ChannelId": "192100"}}));
+            "vodItemWatchPath": "/se/x_1234", "vodItemId": "u-1234", "customFields": {"ChannelId": "192100"}}));
         let c = from_account(&ev);
         let e = c.event.clone().unwrap();
-        assert_eq!((e.channel_id.as_str(), e.vod_id.as_str(), e.end - e.start), ("192100", "1234", 2 * 3600_000));
+        assert_eq!((e.channel_id.as_str(), e.vod_id.as_str(), e.end - e.start), ("192100", "u-1234", 2 * 3600_000));
         assert_eq!(to_account(&c).event, ev.event);
         for l in [catalog::UserList::Continue, catalog::UserList::Bookmarks] {
             assert_eq!(from_account_list(to_account_list(l)), l);

@@ -18,10 +18,12 @@ use serde_json::Value;
 use super::auth::Auth;
 use super::http::{HttpError, Method, url_encode};
 
-/// Requests with a login go past the CDN
-pub const API_LOGIN: &str = "https://production.dr-massive.com/api";
-/// Personal lists and recommendations time out (504) with the long parameter set
-pub const SHORT_LOGIN: &str = "device=web_browser&lang=da&sub=Registered&segments=drtv%2Coptedin";
+/// DR's new backend (issue #1), where the login's tokens are from. The user's lists and positions are there under the
+/// old paths, keyed by the new backend's UUIDs (DR moved the user's data).
+pub const API_LOGIN: &str = super::auth::API;
+/// The parameters of the user's own lists (the long set timed out (504) on the old backend); the new backend wants
+/// `geoLocation` on every call
+pub const SHORT_LOGIN: &str = "device=web_browser&lang=da&sub=Registered&segments=drtv%2Coptedin&geoLocation=dk";
 pub const LIST_SIZE: usize = 24;
 const RECOMMENDED: usize = 18;
 /// Watched positions change while the user watches
@@ -93,6 +95,14 @@ fn count(v: &Value) -> u32 {
     v.as_f64().filter(|n| *n > 0.0).unwrap_or(0.0) as u32
 }
 
+/// An event's recording as an item id to play ('' = none). The new backend knows items by UUID; the number at the end
+/// of `vodItemWatchPath` is the old backend's id (its paths keep it), which the new one does not find, so it is not
+/// used. The id comes from `vodItemId` or `vodItem.id` (field names not seen on the new backend yet: no event was on
+/// its pages on 2026-12-14; issue #1); without one the event has no recording to play.
+pub fn recording_id(raw: &Value) -> String {
+    [&raw["vodItemId"], &raw["vodItem"]["id"]].into_iter().map(id_text).find(|id| !id.is_empty() && id != "0").unwrap_or_default()
+}
+
 /// catalog.ts `toItem`
 pub fn to_item(raw: &Value) -> Item {
     let cf = &raw["customFields"];
@@ -130,8 +140,7 @@ pub fn to_item(raw: &Value) -> Item {
     if kind == "event"
         && let (Some(start), Some(end)) = (raw["eventStartDate"].as_str().filter(|s| !s.is_empty()), raw["eventEndDate"].as_str().filter(|s| !s.is_empty()))
     {
-        let vod = raw["vodItemWatchPath"].as_str().unwrap_or("");
-        let vod_id = vod.rsplit_once('_').map(|(_, n)| n).filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())).unwrap_or("");
+        let vod_id = recording_id(raw);
         item.event = Some(LiveEvent {
             start: super::auth::parse_iso_ms(start).unwrap_or(0),
             end: super::auth::parse_iso_ms(end).unwrap_or(0),
@@ -427,8 +436,10 @@ impl Account {
     /// Reports the watched position to DR, so "Se videre" and resuming work on every device; the cached lists
     /// are dropped so the next look asks DR again
     pub fn report_position(&self, item_id: &str, seconds: f64) -> Result<(), HttpError> {
+        // Unverified on the new backend (issue #1)
         let url = format!(
-            "{API_LOGIN}/account/profile/watched/{item_id}?position={}&segments=drtv%2Coptedin&lang=da&device=web_browser&sub=Registered",
+            "{API_LOGIN}/account/profile/watched/{}?position={}&segments=drtv%2Coptedin&lang=da&device=web_browser&sub=Registered&geoLocation=dk",
+            url_encode(item_id),
             seconds.max(0.0).floor() as u64
         );
         self.inner.auth.send_with_login(Method::Put, &url)?;
@@ -465,7 +476,7 @@ impl Account {
     /// One page of "Se videre" or "Min liste" by DR's paging path (a row's `next`/`pages`, which already carries
     /// page and sub). "Se videre" comes with its tiles' progress.
     pub fn user_list(&self, list: UserList, path: &str) -> Result<UserListPage, HttpError> {
-        let url = format!("{API_LOGIN}{path}&page_size={LIST_SIZE}&device=web_browser&lang=da");
+        let url = format!("{API_LOGIN}{path}&page_size={LIST_SIZE}&device=web_browser&lang=da&geoLocation=dk");
         let raw = self.cached(&url, PAGE_TTL_MS)?;
         let mut items = map_items(&raw["items"]);
         if list == UserList::Continue {
@@ -497,6 +508,7 @@ impl Account {
         if is_marked(&self.profile_map("bookmarks")?, id) {
             return Ok(false);
         }
+        // Unverified on the new backend (issue #1)
         self.inner.auth.send_with_login(Method::Put, &format!("{API_LOGIN}/account/profile/bookmarks/{}?{SHORT_LOGIN}", url_encode(id)))?;
         self.forget("bookmarks");
         Ok(true)
@@ -548,6 +560,7 @@ impl Account {
     /// Take an item off "Se videre" or "Min liste" (the X on the tile there); the tile is the listed item itself
     pub fn remove_from_user_list(&self, list: UserList, item: &Item) -> Result<(), HttpError> {
         let name = list.api_name();
+        // Unverified on the new backend (issue #1)
         self.inner.auth.send_with_login(Method::Delete, &format!("{API_LOGIN}/account/profile/{name}/{}?{SHORT_LOGIN}", url_encode(&item.id)))?;
         // The next look at the list asks DR again
         self.forget(name);
@@ -593,6 +606,7 @@ impl Account {
 
     /// DR's recommendation row (`row_id`: the list id of its RecommendationEntry; `content_id`: on a programme
     /// page, what they are for)
+    /// (Not checked on the new backend, issue #1: the row ids come from its pages' entries.)
     pub fn recommendations(&self, row_id: &str, content_id: &str, row_title: &str) -> Result<Recommendations, HttpError> {
         let mut url = format!("{API_LOGIN}/recommendations/{row_id}?item_limit={RECOMMENDED}");
         if !content_id.is_empty() {
@@ -606,13 +620,13 @@ impl Account {
     /// What DR plays after an item: the next episode, also into the next season. None after a film, a single
     /// programme or a series' last episode (DR then answers with an empty body).
     pub fn next(&self, item_id: &str) -> Result<Option<Item>, HttpError> {
-        let raw = self.inner.auth.get_with_login(&format!("{API_LOGIN}/account/profile/items/{item_id}/next?{SHORT_LOGIN}"))?;
+        let raw = self.inner.auth.get_with_login(&format!("{API_LOGIN}/account/profile/items/{}/next?{SHORT_LOGIN}", url_encode(item_id)))?;
         Ok(raw.get("next").filter(|n| n.is_object()).map(to_item))
     }
 
     /// DR's "Du vil måske også kunne lide" for an item (other series and films)
     pub fn related(&self, item_id: &str) -> Result<Vec<Item>, HttpError> {
-        Ok(map_items(&self.cached(&format!("{API_LOGIN}/items/{item_id}/related?{SHORT_LOGIN}"), PAGE_TTL_MS)?["items"]))
+        Ok(map_items(&self.cached(&format!("{API_LOGIN}/items/{}/related?{SHORT_LOGIN}", url_encode(item_id)), PAGE_TTL_MS)?["items"]))
     }
 }
 
@@ -630,7 +644,7 @@ mod tests {
         if logged_in {
             let now = super::super::auth::now_ms();
             let t = |v: &str| Token { value: v.into(), issued: now, expires: now + 48 * 3600_000, refreshable: true };
-            store.save(keys::SESSION, &Session { refresh_token: "r".into(), account: Some(t("acc")), profile: Some(t("prof")), profile_id: "p".into(), name: "J".into(), platform: None });
+            store.save(keys::SESSION, &Session { refresh_token: "r".into(), account: Some(t("acc")), profile: Some(t("prof")), profile_id: "p".into(), name: "J".into(), api: super::super::auth::API.into() });
         }
         let http = Arc::new(MockHttp::new());
         (Account::new(Auth::new(store, http.clone())), http)
@@ -662,9 +676,12 @@ mod tests {
         let link = to_item(&json!({"id": 1, "type": "link", "contextualTitle": "DRTV Kategori | Nyheder", "title": "Nyheder"}));
         assert_eq!(link.subtitle, "");
         // Events
-        let ev = to_item(&json!({"id": 9, "type": "event", "eventStartDate": "2027-01-15T10:00:00Z", "eventEndDate": "2027-01-15T12:00:00Z", "vodItemWatchPath": "/se/x_1234", "customFields": {"ChannelId": "192100"}}));
+        let ev = to_item(&json!({"id": 9, "type": "event", "eventStartDate": "2027-01-15T10:00:00Z", "eventEndDate": "2027-01-15T12:00:00Z", "vodItemWatchPath": "/se/x_1234", "vodItemId": "0b1c2d3e-0000-4000-8000-000000000001", "customFields": {"ChannelId": "192100"}}));
         let e = ev.event.unwrap();
-        assert_eq!((e.start, e.end - e.start, e.channel_id.as_str(), e.vod_id.as_str()), (1_800_007_200_000, 7_200_000, "192100", "1234"));
+        assert_eq!((e.start, e.end - e.start, e.channel_id.as_str(), e.vod_id.as_str()), (1_800_007_200_000, 7_200_000, "192100", "0b1c2d3e-0000-4000-8000-000000000001"));
+        // The old id at the end of the watch path is not a recording on the new backend
+        assert_eq!(recording_id(&json!({"vodItemWatchPath": "/se/x_1234"})), "");
+        assert_eq!(recording_id(&json!({"vodItem": {"id": "u-1"}})), "u-1");
     }
 
     #[test]
@@ -716,7 +733,7 @@ mod tests {
         assert_eq!(acc.watched_position("4001"), 10.0);
         acc.report_position("4001", 321.9).unwrap();
         let put = http.requests().into_iter().find(|r| r.method == Method::Put).unwrap();
-        assert_eq!(put.url, format!("{API_LOGIN}/account/profile/watched/4001?position=321&segments=drtv%2Coptedin&lang=da&device=web_browser&sub=Registered"));
+        assert_eq!(put.url, format!("{API_LOGIN}/account/profile/watched/4001?position=321&segments=drtv%2Coptedin&lang=da&device=web_browser&sub=Registered&geoLocation=dk"));
         // The next look asks DR again
         acc.watched_position("4001");
         assert_eq!(http.count(Method::Get, &watched), 2);
@@ -733,7 +750,7 @@ mod tests {
         assert_eq!(page.items.len(), 2);
         assert_eq!(page.items[0].progress, Some(0.25));
         assert_eq!(page.items[1].progress, None);
-        assert_eq!(http.requests()[0].url, format!("{API_LOGIN}{path}&page_size=24&device=web_browser&lang=da"));
+        assert_eq!(http.requests()[0].url, format!("{API_LOGIN}{path}&page_size=24&device=web_browser&lang=da&geoLocation=dk"));
         // Min liste: no progress, no watched request
         let (acc, http) = rig(true);
         http.on(Method::Get, API_LOGIN, Ok(LIST));
@@ -929,7 +946,7 @@ mod tests {
 
     #[test]
     fn marking_seen_reports_the_end_and_marking_unseen_zero_and_leaves_se_videre() {
-        let watched_put = |id: &str, pos: u64| format!("{API_LOGIN}/account/profile/watched/{id}?position={pos}&segments=drtv%2Coptedin&lang=da&device=web_browser&sub=Registered");
+        let watched_put = |id: &str, pos: u64| format!("{API_LOGIN}/account/profile/watched/{id}?position={pos}&segments=drtv%2Coptedin&lang=da&device=web_browser&sub=Registered&geoLocation=dk");
         let (acc, http) = rig(true);
         let events = acc.subscribe();
         http.on(Method::Put, API_LOGIN, Ok(""));

@@ -1013,7 +1013,8 @@ impl Screen for VodScreen {
             Some(Ok(pb)) => self.on_playback(env, pb),
             Some(Err(e)) => {
                 eprintln!("kanal: vod {}: videos: {e}", self.item.id);
-                self.fail(env, playback::FAIL_FETCH, true);
+                let f = playback::Failure::of_fetch(&e);
+                self.fail(env, &f.message, f.retryable);
             }
             None => {}
         }

@@ -409,7 +409,7 @@ mod tests {
         let video = serde_json::json!([{"accessService": "StandardVideo", "format": "video/hls", "containerFormat": "FMP4", "url": "https://h.net/a/master.m3u8", "drm": "None"}]);
         let mut pages = std::collections::HashMap::new();
         for id in playback_for {
-            pages.insert(crate::api::playback::videos_url(id, false), video.to_string());
+            pages.insert(crate::api::playback::videos_url(id), video.to_string());
         }
         pages.insert("https://h.net/a/master.m3u8".into(), MASTER.into());
         pages.insert("https://h.net/a/v5500.m3u8".into(), "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"https://k/1\"\n#EXTINF:6,\ns.m4s\n".into());
@@ -419,7 +419,7 @@ mod tests {
 
     fn run(http: &Fake, store: &PreparedStart, cache: &PlaybackCache, id: &str, begin: Begin) -> bool {
         let Begin::Go(t) = begin else { panic!("{id} is to be prepared") };
-        prepare_start(http, &crate::api::playback::NoLogin, cache, &Wishes::default(), store, t, id)
+        prepare_start(http, &crate::api::playback::TestLogin, cache, &Wishes::default(), store, t, id)
     }
 
     #[test]
@@ -435,7 +435,7 @@ mod tests {
         assert_eq!(store.hls("https://h.net/other.m3u8", 1080), None);
         // OK then asks DR nothing for the playback info
         let before = http.asked.borrow().len();
-        cache.get(&http, &crate::api::playback::NoLogin, "7").unwrap();
+        cache.get(&http, &crate::api::playback::TestLogin, "7").unwrap();
         assert_eq!(http.asked.borrow().len(), before);
     }
 

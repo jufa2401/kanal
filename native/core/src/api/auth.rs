@@ -6,6 +6,12 @@
 //! app runs, and after a 401). A renewal that fails on the network keeps the session for the next try; only DR
 //! refusing the refresh token ends it.
 //!
+//! DR's catalogue tokens come from DR's new backend (`API`, api.drtv-platform.dr.dk), whose `/authorization/exchange`
+//! takes the TV login's OIDC tokens (verified 2026-12-14, issue #1). They are renewed as DR's web app renews them: an
+//! OIDC refresh and a new exchange. The new backend's `/authorization/refresh` is not used (not verified there).
+//! A saved session from before the move holds the old backend's tokens, which the new one refuses: `Session::api`
+//! says which backend a session's tokens are from, and one that is not `API`'s is renewed at once (`renew_if_due`).
+//!
 //! Everything here blocks: call it from a worker thread. `begin_login` and `keep_alive` start their own
 //! threads and talk to the UI through a channel / a callback.
 
@@ -21,11 +27,9 @@ use super::http::{self, Http, HttpError, Method};
 use super::store::{Store, keys};
 
 pub const OIDC: &str = "https://login-legacy.dr.dk/oidc";
-pub const API: &str = "https://production.dr-massive.com/api";
-/// DR's new platform, which the DR TV web app plays from. The old API above still answers, but for some titles its
-/// stream addresses are gone (Akamai 404s); the new one has them. It knows items by UUID and takes only its own
-/// tokens, from its own `/authorization/exchange` of the same login tokens (`Session::platform`).
-pub const PLATFORM_API: &str = "https://api.drtv-platform.dr.dk/api";
+/// DR's new backend, which the DR TV web app runs on (issue #1). It knows items by UUID and takes only its own tokens,
+/// from its own `/authorization/exchange`; the old backend's (production.dr-massive.com) get 401 there.
+pub const API: &str = "https://api.drtv-platform.dr.dk/api";
 /// The environment variable with the OAuth client id of DR's TV login. The id is not in the source: it is read when
 /// the app starts and, failing that, compiled in from the same variable at build time (the TV app has no environment
 /// of its own, so its build must have it set). Without it the app works logged out and the login says so.
@@ -143,10 +147,18 @@ pub struct Session {
     /// The profile's name as DR shows it ('' until known)
     #[serde(default)]
     pub name: String,
-    /// The account token of DR's new platform (`PLATFORM_API`), for stream lookups there; None until an exchange
-    /// there worked. Not in the web app's session JSON.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub platform: Option<Token>,
+    /// The backend the catalogue tokens are from: `API` once they come from its exchange. Missing (''), as in a
+    /// session saved before the move to the new backend: the old backend's tokens, renewed at once. (A marker rather
+    /// than reading the tokens' JWT `iss`, so tokens need not be decoded.) Not in the web app's session JSON.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub api: String,
+}
+
+impl Session {
+    /// The tokens are the new backend's (`API`): not a session saved before the move
+    pub fn on_api(&self) -> bool {
+        self.api == API
+    }
 }
 
 /// Why waiting for the user ended without a login
@@ -401,11 +413,6 @@ impl Auth {
         self.session().and_then(|s| s.account).map(|t| t.value)
     }
 
-    /// The new platform's account token (`PLATFORM_API`)
-    pub fn platform_token(&self) -> Option<String> {
-        self.session().and_then(|s| s.platform).map(|t| t.value)
-    }
-
     pub fn is_logged_in(&self) -> bool {
         self.profile_token().is_some()
     }
@@ -475,7 +482,7 @@ impl Auth {
     /// Ask DR for the profile's name (after logging in); the name known so far when that fails
     pub fn load_profile_name(&self) -> String {
         let Some(token) = self.profile_token() else { return String::new() };
-        if let Ok(profile) = http::get_json(&*self.inner.http, &format!("{API}/account/profile"), &bearer(Some(token)))
+        if let Ok(profile) = http::get_json(&*self.inner.http, &profile_url(), &bearer(Some(token)))
             && let Some(name) = profile["name"].as_str().filter(|n| !n.is_empty())
         {
             let mut guard = lock(&self.inner.session);
@@ -523,7 +530,7 @@ impl Auth {
             );
             match reply {
                 Ok(oidc) => {
-                    return match self.exchange(&oidc, "") {
+                    return match self.exchange(&oidc, false) {
                         Ok(()) if self.is_logged_in() => Ok(()),
                         _ => Err(LoginFailure::Failed),
                     };
@@ -591,37 +598,27 @@ impl Auth {
         LoginHandle { events: rx, cancel }
     }
 
-    /// Trade the login's tokens for DR's catalogue tokens and keep them
-    fn exchange(&self, oidc: &Value, profile_id: &str) -> Result<(), HttpError> {
-        let mut body = json!({
+    /// Trade the login's tokens for DR's catalogue tokens on the new backend and keep them. `renewal`: not kept when
+    /// the user logged out while DR was answering. No `userProfileId` is sent (the login never picks a profile, and
+    /// that field is not verified on the new backend): DR gives the account's own profile, as at the login.
+    fn exchange(&self, oidc: &Value, renewal: bool) -> Result<(), HttpError> {
+        let body = json!({
             "accessToken": oidc["access_token"],
             "identityToken": oidc["id_token"],
             "scopes": ["Catalog"],
             "device": DEVICE,
         });
-        if !profile_id.is_empty() {
-            body["userProfileId"] = json!(profile_id);
-        }
         let raw = http::post_json(&*self.inner.http, &format!("{API}/authorization/exchange"), &body, &[])?;
         let tokens = to_tokens(&raw, self.now());
         let before = self.session();
-        // The same login tokens on DR's new platform; its failing does not fail the login (the old API still plays)
-        let platform = match http::post_json(&*self.inner.http, &format!("{PLATFORM_API}/authorization/exchange"), &json!({
-            "accessToken": oidc["access_token"],
-            "identityToken": oidc["id_token"],
-            "scopes": ["Catalog"],
-            "device": DEVICE,
-        }), &[]) {
-            Ok(raw) => to_tokens(&raw, self.now()).account,
-            Err(e) => {
-                crate::log(&format!("auth: new platform exchange: {}", e.message));
-                None
-            }
-        };
-        let platform = platform.or_else(|| before.as_ref().and_then(|s| s.platform.clone()).filter(|t| t.expires > self.now()));
+        if renewal && before.is_none() {
+            return Ok(());
+        }
         let refresh = oidc["refresh_token"].as_str().filter(|r| !r.is_empty()).map(str::to_string).or_else(|| before.as_ref().map(|s| s.refresh_token.clone())).unwrap_or_default();
-        let profile_id = if tokens.profile_id.is_empty() { profile_id.to_string() } else { tokens.profile_id };
-        self.keep(Session { refresh_token: refresh, account: tokens.account, profile: tokens.profile, profile_id, name: before.map(|s| s.name).unwrap_or_default(), platform });
+        // A profile id of the old backend's is not this backend's
+        let kept_id = before.as_ref().filter(|s| s.on_api()).map(|s| s.profile_id.clone()).unwrap_or_default();
+        let profile_id = if tokens.profile_id.is_empty() { kept_id } else { tokens.profile_id };
+        self.keep(Session { refresh_token: refresh, account: tokens.account, profile: tokens.profile, profile_id, name: before.map(|s| s.name).unwrap_or_default(), api: API.to_string() });
         Ok(())
     }
 
@@ -651,11 +648,12 @@ impl Auth {
         KeepAlive { stop }
     }
 
-    /// Renew when a token is due (also what the hourly check does). True when a renewal was tried.
+    /// Renew when a token is due, or the session's tokens are the old backend's (also what the hourly check does).
+    /// True when a renewal was tried.
     pub fn renew_if_due(&self) -> bool {
         let Some(s) = self.session() else { return false };
         let now = self.now();
-        if needs_renew(s.profile.as_ref(), now) || needs_renew(s.account.as_ref(), now) || needs_renew(s.platform.as_ref(), now) {
+        if !s.on_api() || needs_renew(s.profile.as_ref(), now) || needs_renew(s.account.as_ref(), now) {
             self.renew();
             return true;
         }
@@ -677,15 +675,9 @@ impl Auth {
         self.inner.renewals.fetch_add(1, Ordering::SeqCst);
     }
 
-    /// First DR's own token refresh; if DR will not, a fresh login token and a new exchange
+    /// A fresh login token (OIDC refresh) and a new exchange, as DR's web app renews
     fn renew_now(&self) {
         let Some(s) = self.session() else { return };
-        let refreshable: Vec<&Token> = [s.profile.as_ref(), s.account.as_ref()].into_iter().flatten().filter(|t| t.refreshable).collect();
-        // The new platform's token comes only from an exchange, which wants fresh login tokens: renewed below
-        let platform_due = needs_renew(s.platform.as_ref(), self.now());
-        if self.refresh_tokens(&s, &refreshable).is_some() && !platform_due {
-            return;
-        }
         let Some(client_id) = self.inner.client_id.as_deref() else { return };
         let reply = http::post_form(
             &*self.inner.http,
@@ -694,9 +686,8 @@ impl Auth {
         );
         match reply {
             Ok(oidc) => {
-                // Not logged out meanwhile
-                if self.session().is_some() {
-                    let _ = self.exchange(&oidc, &s.profile_id);
+                if let Err(e) = self.exchange(&oidc, true) {
+                    crate::log(&format!("auth: exchange: {}", e.message));
                 }
             }
             Err(e) => {
@@ -713,31 +704,11 @@ impl Auth {
             }
         }
     }
+}
 
-    /// DR's own refresh of the refreshable tokens; Some(()) when both tokens are fresh and kept
-    fn refresh_tokens(&self, s: &Session, tokens: &[&Token]) -> Option<()> {
-        let mut replies = Vec::new();
-        for t in tokens {
-            let reply = http::post_json(&*self.inner.http, &format!("{API}/authorization/refresh"), &json!({ "token": t.value }), &[]).ok()?;
-            replies.push(reply);
-        }
-        let mut fresh = s.clone();
-        for reply in &replies {
-            let got = to_tokens(reply, self.now());
-            fresh.account = got.account.or(fresh.account);
-            fresh.profile = got.profile.or(fresh.profile);
-        }
-        // Either token still due (not refreshable, or missing from DR's reply): a new exchange
-        let now = self.now();
-        if tokens.is_empty() || needs_renew(fresh.profile.as_ref(), now) || needs_renew(fresh.account.as_ref(), now) {
-            return None;
-        }
-        // Logged out while DR was answering: the login stays ended
-        let current = self.session()?;
-        fresh.name = current.name;
-        self.keep(fresh);
-        Some(())
-    }
+/// The profile (its name), on the new backend
+pub fn profile_url() -> String {
+    format!("{API}/account/profile?{}", super::account::SHORT_LOGIN)
 }
 
 #[cfg(test)]
@@ -809,7 +780,7 @@ mod tests {
             profile: Some(token("prof-1", T0, 24 * 3600_000, refreshable)),
             profile_id: "pid-1".into(),
             name: "Ada".into(),
-            platform: Some(token("plat-1", T0, 48 * 3600_000, true)),
+            api: API.into(),
         });
     }
 
@@ -923,12 +894,15 @@ mod tests {
 
     #[test]
     fn session_json_is_the_web_apps() {
-        let s = Session { refresh_token: "r".into(), account: None, profile: Some(token("p", 1, 2, true)), profile_id: "i".into(), name: "N".into(), platform: None };
+        let mut s = Session { refresh_token: "r".into(), account: None, profile: Some(token("p", 1, 2, true)), profile_id: "i".into(), name: "N".into(), api: String::new() };
         let v = serde_json::to_value(&s).unwrap();
         assert_eq!(v, json!({"refreshToken": "r", "account": null, "profile": {"value": "p", "issued": 1, "expires": 3, "refreshable": true}, "profileId": "i", "name": "N"}));
-        // A session of the web app, with fields missing, loads
+        // The backend marker is saved with it
+        s.api = API.into();
+        assert_eq!(serde_json::to_value(&s).unwrap()["api"], API);
+        // A session of the web app, with fields missing, loads (as one of the old backend's)
         let web: Session = serde_json::from_value(json!({"refreshToken": "r", "account": null, "profile": null})).unwrap();
-        assert_eq!((web.profile_id.as_str(), web.name.as_str()), ("", ""));
+        assert_eq!((web.profile_id.as_str(), web.name.as_str(), web.on_api()), ("", "", false));
     }
 
     #[test]
@@ -959,6 +933,7 @@ mod tests {
         assert_eq!(r.auth.profile_token().as_deref(), Some("prof-tok"));
         assert_eq!(r.auth.account_token().as_deref(), Some("acc-tok"));
         assert_eq!(r.auth.profile_id(), "pid-9");
+        assert!(r.auth.session().unwrap().on_api());
         assert_eq!(r.auth.auth_headers(), vec![("Authorization".to_string(), "Bearer prof-tok".to_string())]);
         let exchange = r.http.requests().into_iter().find(|q| q.url.ends_with("/authorization/exchange")).unwrap();
         let http::Body::Json(body) = exchange.body else { panic!("json body") };
@@ -1069,90 +1044,62 @@ mod tests {
     }
 
     #[test]
-    fn refresh_uses_drs_own_refresh_first() {
+    fn renewal_is_a_login_refresh_and_a_new_exchange_on_the_new_backend() {
+        assert_eq!(API, "https://api.drtv-platform.dr.dk/api");
         let r = rig();
         logged_in(&r, true);
         // Later than half a token's life: due
         r.now.store(T0 + 20 * 3600_000, Ordering::SeqCst);
-        r.http.once(Method::Post, &format!("{API}/authorization/refresh"), Ok(r#"{"Token":"prof-2","TokenType":"UserProfile","Expires":"2027-06-01T00:00:00Z","IsRefreshable":true,"ProfileId":"pid-1"}"#));
-        r.http.once(Method::Post, &format!("{API}/authorization/refresh"), Ok(r#"{"Token":"acc-2","TokenType":"UserAccount","Expires":"2027-06-01T00:00:00Z","IsRefreshable":true}"#));
+        r.http.on(Method::Post, &format!("{OIDC}/token"), Ok(r#"{"access_token":"at2","id_token":"idt2"}"#));
+        r.http.on(Method::Post, &format!("{API}/authorization/exchange"), Ok(r#"[{"Token":"acc-tok","TokenType":"UserAccount","Expires":"2027-06-01T00:00:00Z","IsRefreshable":true},{"Token":"prof-tok","TokenType":"UserProfile","Expires":"2027-06-01T00:00:00Z","IsRefreshable":true,"ProfileId":"pid-9"}]"#));
         assert!(r.auth.renew_if_due());
-        assert_eq!(r.auth.profile_token().as_deref(), Some("prof-2"));
-        assert_eq!(r.auth.account_token().as_deref(), Some("acc-2"));
-        assert_eq!(r.auth.profile_name(), "Ada");
-        assert_eq!(r.auth.session().unwrap().refresh_token, "rt-1");
-        assert_eq!(r.http.count(Method::Post, OIDC), 0);
-        let first = &r.http.requests()[0];
-        let http::Body::Json(b) = &first.body else { panic!() };
-        assert_eq!(serde_json::from_str::<Value>(b).unwrap(), json!({"token": "prof-1"}));
-        // Not due now
-        assert!(!r.auth.renew_if_due());
-        // Persisted
-        assert_eq!(r.store.load::<Session>(keys::SESSION).unwrap().profile.unwrap().value, "prof-2");
-    }
-
-    const PLATFORM_EXCHANGE: &str = r#"[
-        {"Token":"plat-acc","TokenType":"UserAccount","Expires":"2027-01-15T10:00:00.000Z","IsRefreshable":true},
-        {"Token":"plat-prof","TokenType":"UserProfile","Expires":"2027-01-15T10:00:00.000Z","IsRefreshable":true}
-    ]"#;
-
-    #[test]
-    fn the_login_tokens_are_exchanged_on_the_new_platform_too_and_its_failing_keeps_the_login() {
-        let r = rig();
-        r.http.on(Method::Post, &format!("{OIDC}/token"), Ok(OIDC_TOKENS));
-        r.http.on(Method::Post, &format!("{API}/authorization/exchange"), Ok(EXCHANGE));
-        r.http.on(Method::Post, &format!("{PLATFORM_API}/authorization/exchange"), Ok(PLATFORM_EXCHANGE));
-        r.auth.exchange(&serde_json::from_str(OIDC_TOKENS).unwrap(), "").unwrap();
-        assert_eq!(r.auth.platform_token().as_deref(), Some("plat-acc"));
+        assert_eq!(r.auth.profile_token().as_deref(), Some("prof-tok"));
         assert_eq!(r.auth.account_token().as_deref(), Some("acc-tok"));
-        let sent = r.http.requests().into_iter().find(|q| q.url == format!("{PLATFORM_API}/authorization/exchange")).unwrap();
-        let http::Body::Json(b) = &sent.body else { panic!() };
-        assert_eq!(serde_json::from_str::<Value>(b).unwrap(), json!({"accessToken": "at", "identityToken": "idt", "scopes": ["Catalog"], "device": DEVICE}));
-        // The new platform refusing: logged in all the same, its last token kept while it lasts
-        let r = rig();
-        r.http.on(Method::Post, &format!("{API}/authorization/exchange"), Ok(EXCHANGE));
-        r.http.on(Method::Post, &format!("{PLATFORM_API}/authorization/exchange"), Err(err(400, "no")));
-        r.auth.exchange(&serde_json::from_str(OIDC_TOKENS).unwrap(), "").unwrap();
-        assert!(r.auth.is_logged_in());
-        assert_eq!(r.auth.platform_token(), None);
+        // No new refresh token from DR: the old one is kept; the profile's name too
+        let s = r.auth.session().unwrap();
+        assert_eq!((s.refresh_token.as_str(), s.name.as_str(), s.profile_id.as_str(), s.api.as_str()), ("rt-1", "Ada", "pid-9", API));
+        let oidc = r.http.requests().into_iter().find(|q| q.url.ends_with("/oidc/token")).unwrap();
+        assert_eq!(oidc.body, http::Body::Form(vec![("grant_type".into(), "refresh_token".into()), ("refresh_token".into(), "rt-1".into()), ("client_id".into(), TEST_CLIENT_ID.into())]));
+        // The exchange is the login's, without a profile id; DR's /authorization/refresh is not asked (unverified there)
+        let ex = r.http.requests().into_iter().find(|q| q.url.ends_with("/authorization/exchange")).unwrap();
+        let http::Body::Json(b) = ex.body else { panic!() };
+        assert_eq!(serde_json::from_str::<Value>(&b).unwrap(), json!({"accessToken": "at2", "identityToken": "idt2", "scopes": ["Catalog"], "device": DEVICE}));
+        assert_eq!(r.http.requests().iter().filter(|q| q.url.contains("/authorization/refresh")).count(), 0);
+        // Not due now; persisted
+        assert!(!r.auth.renew_if_due());
+        assert_eq!(r.store.load::<Session>(keys::SESSION).unwrap().profile.unwrap().value, "prof-tok");
     }
 
     #[test]
-    fn a_session_without_the_new_platforms_token_gets_one_at_the_next_renewal() {
+    fn a_saved_session_of_the_old_backend_is_renewed_on_the_new_one_at_once() {
+        // As saved before the move (also by 4783d39, with its "platform" token): no backend marker
+        let store = Arc::new(Store::in_memory());
+        let fresh = json!({"value": "old", "issued": T0, "expires": T0 + 24 * 3600_000, "refreshable": true});
+        store.save(keys::SESSION, &json!({"refreshToken": "rt-1", "account": fresh, "profile": fresh, "profileId": "old-pid", "name": "Ada", "platform": fresh}));
+        let r = rig_with(store);
+        assert!(r.auth.is_logged_in());
+        assert!(!r.auth.session().unwrap().on_api());
+        r.http.on(Method::Post, &format!("{OIDC}/token"), Ok(OIDC_TOKENS));
+        r.http.on(Method::Post, &format!("{API}/authorization/exchange"), Ok(r#"[{"Token":"acc-new","TokenType":"UserAccount","Expires":"2027-01-15T10:00:00.000Z","IsRefreshable":true},{"Token":"prof-new","TokenType":"UserProfile","Expires":"2027-01-15T10:00:00.000Z","IsRefreshable":true}]"#));
+        // Its tokens are not yet due by time, but are the old backend's: renewed
+        assert!(r.auth.renew_if_due());
+        let s = r.auth.session().unwrap();
+        assert_eq!((s.account.unwrap().value.as_str(), s.profile.unwrap().value.as_str(), s.refresh_token.as_str(), s.name.as_str()), ("acc-new", "prof-new", "rt-new", "Ada"));
+        // The old backend's profile id is not kept for the new one
+        assert_eq!((s.api.as_str(), s.profile_id.as_str()), (API, ""));
+        assert!(!r.auth.renew_if_due());
+        assert!(rig_with(r.store.clone()).auth.session().unwrap().on_api());
+        // The exchange failing (network): the old session stays, and is renewed at the next try
         let r = rig();
         logged_in(&r, true);
         let mut s = r.auth.session().unwrap();
-        s.platform = None;
+        s.api = String::new();
         r.auth.keep(s);
-        // A saved session of an earlier version: no platform field
-        assert_eq!(serde_json::to_value(r.auth.session().unwrap()).unwrap().get("platform"), None);
-        r.http.on(Method::Post, &format!("{API}/authorization/refresh"), Ok(r#"{"Token":"x","TokenType":"UserAccount","Expires":"2027-06-01T00:00:00Z","IsRefreshable":true}"#));
         r.http.on(Method::Post, &format!("{OIDC}/token"), Ok(OIDC_TOKENS));
-        r.http.on(Method::Post, &format!("{API}/authorization/exchange"), Ok(EXCHANGE));
-        r.http.on(Method::Post, &format!("{PLATFORM_API}/authorization/exchange"), Ok(PLATFORM_EXCHANGE));
+        r.http.on(Method::Post, &format!("{API}/authorization/exchange"), Err(err(503, "")));
         assert!(r.auth.renew_if_due());
-        assert_eq!(r.auth.platform_token().as_deref(), Some("plat-acc"));
-        assert_eq!(r.auth.session().unwrap().refresh_token, "rt-new");
-        assert!(!r.auth.renew_if_due());
-    }
-
-    #[test]
-    fn refresh_falls_back_to_the_login_token_and_a_new_exchange() {
-        let r = rig();
-        logged_in(&r, false);
-        r.now.store(T0 + 20 * 3600_000, Ordering::SeqCst);
-        r.http.on(Method::Post, &format!("{OIDC}/token"), Ok(r#"{"access_token":"at2","id_token":"idt2"}"#));
-        r.http.on(Method::Post, &format!("{API}/authorization/exchange"), Ok(EXCHANGE));
+        assert!(r.auth.is_logged_in() && !r.auth.session().unwrap().on_api());
         assert!(r.auth.renew_if_due());
-        assert_eq!(r.auth.profile_token().as_deref(), Some("prof-tok"));
-        // No new refresh token from DR: the old one is kept; the profile's name too
-        let s = r.auth.session().unwrap();
-        assert_eq!((s.refresh_token.as_str(), s.name.as_str(), s.profile_id.as_str()), ("rt-1", "Ada", "pid-9"));
-        let oidc = r.http.requests().into_iter().find(|q| q.url.ends_with("/oidc/token")).unwrap();
-        assert_eq!(oidc.body, http::Body::Form(vec![("grant_type".into(), "refresh_token".into()), ("refresh_token".into(), "rt-1".into()), ("client_id".into(), TEST_CLIENT_ID.into())]));
-        let ex = r.http.requests().into_iter().find(|q| q.url.ends_with("/authorization/exchange")).unwrap();
-        let http::Body::Json(b) = ex.body else { panic!() };
-        assert_eq!(serde_json::from_str::<Value>(&b).unwrap()["userProfileId"], "pid-1");
     }
 
     #[test]
@@ -1196,17 +1143,18 @@ mod tests {
     fn a_401_renews_once_and_retries() {
         let r = rig();
         logged_in(&r, true);
-        let url = "https://production.dr-massive.com/api/account/profile/watched?x=1";
+        let url = format!("{API}/account/profile/watched?x=1");
+        let url = url.as_str();
         r.http.once(Method::Get, url, Err(err(401, "")));
         r.http.on(Method::Get, url, Ok(r#"{"a": 1}"#));
-        r.http.once(Method::Post, &format!("{API}/authorization/refresh"), Ok(r#"{"Token":"prof-2","TokenType":"UserProfile","Expires":"2027-06-01T00:00:00Z","IsRefreshable":true}"#));
-        r.http.once(Method::Post, &format!("{API}/authorization/refresh"), Ok(r#"{"Token":"acc-2","TokenType":"UserAccount","Expires":"2027-06-01T00:00:00Z","IsRefreshable":true}"#));
+        r.http.on(Method::Post, &format!("{OIDC}/token"), Ok(OIDC_TOKENS));
+        r.http.on(Method::Post, &format!("{API}/authorization/exchange"), Ok(EXCHANGE));
         let got = r.auth.get_with_login(url).unwrap();
         assert_eq!(got["a"], 1);
         let gets: Vec<_> = r.http.requests().into_iter().filter(|q| q.method == Method::Get).collect();
         assert_eq!(gets.len(), 2);
         assert_eq!(gets[0].headers, vec![("Authorization".to_string(), "Bearer prof-1".to_string())]);
-        assert_eq!(gets[1].headers, vec![("Authorization".to_string(), "Bearer prof-2".to_string())]);
+        assert_eq!(gets[1].headers, vec![("Authorization".to_string(), "Bearer prof-tok".to_string())]);
     }
 
     #[test]
@@ -1251,7 +1199,8 @@ mod tests {
         let r = rig();
         logged_in(&r, true);
         r.now.store(T0 + 20 * 3600_000, Ordering::SeqCst);
-        r.http.on(Method::Post, &format!("{API}/authorization/refresh"), Ok(r#"[{"Token":"prof-2","TokenType":"UserProfile","Expires":"2027-06-01T00:00:00Z","IsRefreshable":true},{"Token":"acc-2","TokenType":"UserAccount","Expires":"2027-06-01T00:00:00Z","IsRefreshable":true}]"#));
+        r.http.on(Method::Post, &format!("{OIDC}/token"), Ok(OIDC_TOKENS));
+        r.http.on(Method::Post, &format!("{API}/authorization/exchange"), Ok(EXCHANGE));
         let handles: Vec<_> = (0..4)
             .map(|_| {
                 let a = r.auth.clone();
@@ -1261,21 +1210,18 @@ mod tests {
         for h in handles {
             h.join().unwrap();
         }
-        // Two refreshable tokens: two refresh calls for one renewal (a second renewal would make four)
-        assert!(r.http.count(Method::Post, &format!("{API}/authorization/refresh")) <= 2 * 4);
-        assert_eq!(r.auth.profile_token().as_deref(), Some("prof-2"));
+        // Threads that waited for another's renewal do not renew again (one that came after it finished may)
+        assert!((1..=4).contains(&r.http.count(Method::Post, &format!("{OIDC}/token"))));
+        assert_eq!(r.auth.profile_token().as_deref(), Some("prof-tok"));
     }
 
     #[test]
     fn renewal_that_finishes_after_a_logout_does_not_bring_the_session_back() {
         let r = rig();
         logged_in(&r, true);
-        r.now.store(T0 + 20 * 3600_000, Ordering::SeqCst);
-        let s = r.auth.session().unwrap();
-        let (p, a) = (s.profile.clone().unwrap(), s.account.clone().unwrap());
-        r.http.on(Method::Post, &format!("{API}/authorization/refresh"), Ok(r#"[{"Token":"prof-2","TokenType":"UserProfile","Expires":"2027-06-01T00:00:00Z","IsRefreshable":true},{"Token":"acc-2","TokenType":"UserAccount","Expires":"2027-06-01T00:00:00Z","IsRefreshable":true}]"#));
+        r.http.on(Method::Post, &format!("{API}/authorization/exchange"), Ok(EXCHANGE));
         r.auth.logout();
-        assert_eq!(r.auth.refresh_tokens(&s, &[&p, &a]), None);
+        r.auth.exchange(&serde_json::from_str(OIDC_TOKENS).unwrap(), true).unwrap();
         assert!(!r.auth.is_logged_in());
     }
 
@@ -1283,9 +1229,10 @@ mod tests {
     fn profile_name_is_asked_and_kept() {
         let r = rig();
         assert_eq!(r.auth.load_profile_name(), "");
-        r.auth.keep(Session { refresh_token: "r".into(), account: None, profile: Some(token("p1", T0, 1000, false)), profile_id: String::new(), name: String::new(), platform: None });
+        r.auth.keep(Session { refresh_token: "r".into(), account: None, profile: Some(token("p1", T0, 1000, false)), profile_id: String::new(), name: String::new(), api: API.into() });
         r.http.once(Method::Get, &format!("{API}/account/profile"), Ok(r#"{"name":"Ada","id":"x"}"#));
         assert_eq!(r.auth.load_profile_name(), "Ada");
+        assert_eq!(r.http.requests()[0].url, "https://api.drtv-platform.dr.dk/api/account/profile?device=web_browser&lang=da&sub=Registered&segments=drtv%2Coptedin&geoLocation=dk");
         assert_eq!(r.http.requests()[0].headers[0].1, "Bearer p1");
         assert_eq!(r.store.load::<Session>(keys::SESSION).unwrap().name, "Ada");
         // On failure the known name stays

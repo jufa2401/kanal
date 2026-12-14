@@ -1054,7 +1054,8 @@ impl View for VodPlayerView {
             Some(Ok(pb)) => self.on_playback(ctx, pb),
             Some(Err(e)) => {
                 crate::log(&format!("vod {}: videos: {e}", self.item.id));
-                self.fail(ctx, playback::FAIL_FETCH, true);
+                let f = playback::Failure::of_fetch(&e);
+                self.fail(ctx, &f.message, f.retryable);
             }
             None => {}
         }

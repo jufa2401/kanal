@@ -402,7 +402,7 @@ pub fn player_key(key: Key, gave_up: bool, osd_shown: bool, osd_asked: bool) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::schedules::tests::{iso, sample_channels, sample_schedules};
+    use crate::api::schedules::tests::{DR1_ID, EKSTRA_ID, iso, sample_channels, sample_schedules};
 
     fn dr1() -> Channel {
         sample_channels().remove(0) // has subtitles stream, no syn
@@ -544,7 +544,7 @@ mod tests {
         assert_eq!(zap_target(&state, 0, -1, now), Some(1), "CH- from DR1 skips Ekstra");
         assert_eq!(zap_target(&state, 1, -1, now), Some(0));
         // An event on: Ekstra is reachable
-        state.schedules.insert("192100".into(), vec![Programme { start: now - 1, end: now + 1000, ..Default::default() }]);
+        state.schedules.insert(EKSTRA_ID.into(), vec![Programme { start: now - 1, end: now + 1000, ..Default::default() }]);
         assert_eq!(zap_target(&state, 1, 1, now), Some(2));
         // A single channel zaps to itself; none: nothing
         let single = LiveState::with(channels[..1].to_vec(), Default::default());
@@ -556,7 +556,7 @@ mod tests {
     fn osd_content() {
         let c = dr1();
         let s = sample_schedules();
-        let list = &s["20875"];
+        let list = &s[DR1_ID];
         let o = osd(&c, list, iso("2026-12-03T09:40:00Z"), false);
         assert_eq!(o.channel, "DR1");
         assert_eq!(o.title, "Husdrømme");
@@ -579,7 +579,7 @@ mod tests {
     fn menu_for_a_plain_channel_with_a_programme() {
         let c = dr1();
         let s = sample_schedules();
-        let m = menu_entries(&c, Variant::Standard, Some(&s["20875"][0]));
+        let m = menu_entries(&c, Variant::Standard, Some(&s[DR1_ID][0]));
         let labels: Vec<String> = m
             .iter()
             .map(|e| match e {

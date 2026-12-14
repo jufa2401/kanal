@@ -67,11 +67,10 @@ fn section_screen(s: Section) -> Box<dyn Screen> {
     }
 }
 
-/// What a click on a channel item opens: the channel's id from its path ("/kanal/dr1_20875") or id
+/// What a click on a channel item opens: the number its path ends in ("/kanal/dr1_20875"), else its id (a UUID);
+/// `Live::channel_index` takes either
 pub fn channel_id_of(item: &Item) -> String {
-    let src = if item.path.is_empty() { &item.id } else { &item.path };
-    let digits: Vec<char> = src.chars().rev().take_while(|c| c.is_ascii_digit()).collect();
-    digits.into_iter().rev().collect()
+    kanal_core::api::schedules::channel_ref(&item.path, &item.id)
 }
 
 /// Starts the app was asked for on the command line, done once the data they need is here
@@ -1096,6 +1095,10 @@ mod tests {
         assert_eq!(channel_id_of(&Item { path: "/kanal/dr1_20875".into(), ..Default::default() }), "20875");
         assert_eq!(channel_id_of(&Item { id: "20876".into(), ..Default::default() }), "20876");
         assert_eq!(channel_id_of(&Item { path: "/kanal/x".into(), ..Default::default() }), "");
+        // The new backend's UUID is taken whole, not for the digits it happens to end in
+        let uuid = "4b2f55f1-0a85-469a-b751-81617f455938";
+        assert_eq!(channel_id_of(&Item { id: uuid.into(), ..Default::default() }), uuid);
+        assert_eq!(channel_id_of(&Item { id: uuid.into(), path: "/kanal/drtv_192099".into(), ..Default::default() }), "192099");
     }
 }
 

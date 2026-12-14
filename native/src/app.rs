@@ -745,8 +745,9 @@ impl App {
         }
     }
 
+    /// The channel `id` names: its UUID, or the number its path ends in (channel tiles, live events)
     fn channel_index(&self, id: &str) -> Option<usize> {
-        self.live.channels.iter().position(|c| c.id == id)
+        crate::api::schedules::channel_index(&self.live.channels, id)
     }
 
     /// OK on a tile (main.ts openItem)
@@ -769,9 +770,7 @@ impl App {
         if let Some(row) = item.list {
             self.push(env, Box::new(GridView::new(*row)));
         } else if item.kind == "channel" || item.path.starts_with("/kanal/") {
-            let src = if item.path.is_empty() { &item.id } else { &item.path };
-            let id: String = src.chars().rev().take_while(|c| c.is_ascii_digit()).collect::<Vec<_>>().into_iter().rev().collect();
-            match self.channel_index(&id) {
+            match self.channel_index(&crate::api::schedules::channel_ref(&item.path, &item.id)) {
                 Some(i) => self.open_live(env, Some(i)),
                 None => self.show_toast("Kanalen findes ikke i listen over live-kanaler."),
             }

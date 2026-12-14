@@ -115,11 +115,13 @@ impl LiveState {
         LiveState { channels, schedules, ..LiveState::default() }
     }
 
-    /// From the saved copy (the web app's `live` key: `{channels, schedules, savedAt}`); None when it has no channels
+    /// From the saved copy (the web app's `live` key: `{channels, schedules, savedAt}`); None when it has no channels,
+    /// or when it was saved from DR's old backend (numeric channel ids, which the new one's schedules do not know):
+    /// the app then starts as on a first run and fetches the channels
     pub fn restore(saved: &Value) -> Option<LiveState> {
         let channels: Vec<Channel> =
             saved.get("channels")?.as_array()?.iter().filter_map(Channel::from_json).collect();
-        if channels.is_empty() {
+        if channels.is_empty() || channels.iter().any(|c| c.id.chars().all(|ch| ch.is_ascii_digit())) {
             return None;
         }
         let schedules = saved.get("schedules").map(schedules_from_json).unwrap_or_default();
@@ -176,8 +178,9 @@ impl LiveState {
         })
     }
 
+    /// The channel `id` names: its UUID, or the number its path ends in (old ids, channel tiles, live events)
     pub fn channel_index(&self, id: &str) -> Option<usize> {
-        self.channels.iter().position(|c| c.id == id)
+        crate::api::schedules::channel_index(&self.channels, id)
     }
 
     /// A channel's programmes from the Live data's schedules (sorted by start)
@@ -269,7 +272,7 @@ impl LiveState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::schedules::tests::{Fake, SCHEDULES, iso, sample_channels, sample_schedules};
+    use crate::api::schedules::tests::{DR1_ID, DR2_ID, EKSTRA_ID, Fake, SCHEDULES, iso, sample_channels, sample_schedules};
 
     fn state() -> LiveState {
         LiveState { channels: sample_channels(), schedules: sample_schedules(), ..LiveState::default() }
@@ -288,7 +291,7 @@ mod tests {
         let mut s = state();
         let now = iso("2026-12-03T09:30:00Z");
         let r = s.begin_schedule_refresh(now).unwrap();
-        assert_eq!(r.channel_ids, ["20875", "20876", "192100"]);
+        assert_eq!(r.channel_ids, [DR1_ID, DR2_ID, EKSTRA_ID]);
         assert_eq!(r.from_ms, iso("2026-12-03T07:30:00Z"));
         assert_eq!(r.hours, 6);
         assert!(LiveState::new().begin_schedule_refresh(now).is_none());
@@ -331,10 +334,10 @@ mod tests {
         let mut s = state();
         let now = iso("2026-12-03T10:00:00Z");
         let mut fresh = Schedules::new();
-        fresh.insert("20876".into(), vec![Programme { id: "next".into(), start: iso("2026-12-03T13:00:00Z"), end: iso("2026-12-03T14:00:00Z"), ..Default::default() }]);
+        fresh.insert(DR2_ID.into(), vec![Programme { id: "next".into(), start: iso("2026-12-03T13:00:00Z"), end: iso("2026-12-03T14:00:00Z"), ..Default::default() }]);
         s.apply_schedules(fresh, now);
-        assert_eq!(s.schedules["20876"].iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["c", "next"]);
-        assert!(!s.schedules.contains_key("20875"), "the reply replaces the rest");
+        assert_eq!(s.schedules[DR2_ID].iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["c", "next"]);
+        assert!(!s.schedules.contains_key(DR1_ID), "the reply replaces the rest");
     }
 
     #[test]
@@ -402,11 +405,11 @@ mod tests {
     #[test]
     fn programme_when_on_and_later() {
         let s = state();
-        let a = &s.schedules["20875"][0];
+        let a = &s.schedules[DR1_ID][0];
         assert_eq!(programme_when(a, iso("2026-12-03T09:30:00Z")), "10:10 – 11:10  ·  1 t");
         assert_eq!(programme_when(a, iso("2026-12-03T05:00:00Z")), "i dag kl. 10:10 – 11:10  ·  1 t");
         assert_eq!(programme_when(a, iso("2026-12-02T05:00:00Z")), "i morgen kl. 10:10 – 11:10  ·  1 t");
-        let b = &s.schedules["20875"][1];
+        let b = &s.schedules[DR1_ID][1];
         assert_eq!(programme_when(b, iso("2026-12-03T09:30:00Z")), "i dag kl. 11:10 – 12:00  ·  50 min");
     }
 
@@ -416,10 +419,10 @@ mod tests {
         let c = s.channels[0].clone();
         assert_eq!(s.programmes_for(&c).len(), 2);
         let g = Arc::new(vec![Programme { id: "g".into(), ..Default::default() }]);
-        assert!(s.set_guide("20875", g.clone()));
-        assert!(!s.set_guide("20875", g.clone()), "the same list is no change");
+        assert!(s.set_guide(DR1_ID, g.clone()));
+        assert!(!s.set_guide(DR1_ID, g.clone()), "the same list is no change");
         assert_eq!(s.programmes_for(&c)[0].id, "g");
-        assert!(s.set_guide("20875", Arc::new(vec![])), "a new list is");
+        assert!(s.set_guide(DR1_ID, Arc::new(vec![])), "a new list is");
     }
 
     #[test]
@@ -430,7 +433,8 @@ mod tests {
         assert_eq!(s.channel_for_digit(4), None, "only three channels here");
         assert_eq!(s.channel_for_digit(0), None);
         assert_eq!(s.channel_for_digit(5), None);
-        assert_eq!(s.channel_index("20876"), Some(1));
+        assert_eq!(s.channel_index(DR2_ID), Some(1));
+        assert_eq!(s.channel_index("20876"), Some(1), "or by the number its path ends in");
         assert_eq!(s.channel_index("x"), None);
     }
 
@@ -444,5 +448,8 @@ mod tests {
         assert_eq!(back.schedules, s.schedules);
         assert!(LiveState::restore(&json!({"channels": []})).is_none());
         assert!(LiveState::restore(&json!({})).is_none());
+        // A copy saved from DR's old backend (numeric ids the new schedules do not know): not used, fetched afresh
+        let old = json!({"channels": [{"id": "20875", "title": "DR1", "hls": "https://h"}], "schedules": {}, "savedAt": 1});
+        assert!(LiveState::restore(&old).is_none());
     }
 }

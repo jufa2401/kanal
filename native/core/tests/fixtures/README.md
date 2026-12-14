@@ -17,8 +17,8 @@ in the number, as DR's do), `shain-api`-style image addresses (`ResizeAction` fi
 |---|---|---|
 | `page_home.json`, `page_series.json`, `page_episode.json` | `/page?path=…` (home, a series, an episode) | `api::catalog::to_page` |
 | `next.json` | `/items/<id>/next` | `catalog::parse_next` |
-| `channels.json`, `event_channel.json` | `/lists/155156`, `/items/192100` | `schedules::parse_channels` |
-| `schedules.json` | `/schedules?channels=…` | `schedules::parse_schedules` |
+| `channels.json`, `event_channel.json` | `/page?path=/liste/drs-kanaler-x37bp`, `/page?path=/kanal/drtv-ekstra_192100` (new backend: UUID ids, the channel ids are DR's own) | `schedules::parse_channels` |
+| `schedules.json` | `/schedules?channels=<uuid>…&intersect=true` (new backend: UTC times only) | `schedules::parse_schedules` |
 | `search.json` | `/v2/search?term=…` | `search::parse_search` |
 | `videos_encrypted.json` | `/items/<id>/videos` of a PlayReady-labelled, AES-128 fMP4 HLS title | `playback::to_playback` |
 | `videos_clear.json` | the same for an unencrypted title with Danish subtitles | `playback::to_playback` |

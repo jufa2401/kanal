@@ -27,8 +27,15 @@ both transitions (clock marks, day lengths 23/25 h, ambiguous and missing local 
 parser (`api::{auth,catalog,search}::parse_iso_ms` are re-exports); `ui::menu::danish_clock` re-exports the clock.
 
 ### `api::schedules`
-- Types `Channel`, `Programme`, `Schedules = HashMap<channel id, Vec<Programme>>` (sorted by start).
-- `fetch_channels(&F: Fetch)` (list 155156 + DRTV Ekstra 192100 appended if absent), `channels(&Net)` (error on empty;
+- DR's new backend (`api.drtv-platform.dr.dk/api`, `geoLocation=dk&sub=Anonymous2` on every call; issue #1).
+- Types `Channel`, `Programme`, `Schedules = HashMap<channel id, Vec<Programme>>` (sorted by start). `Channel::id` is
+  DR's UUID (what schedules are asked and keyed by); `Channel::number` is the number its path ends in (`/kanal/dr1_20875`
+  → `20875`, the old backend's id). `channel_index` / `Channel::is` take either, so channel tiles, live events
+  (`ChannelId` is the UUID now) and old ids all find the channel. A saved `live` copy with numeric ids is not restored.
+- Programmes: the new backend sends only UTC times; `start_clock`/`end_clock` are those in Danish time
+  (`danish_clock`) unless DR also sends `start/endTimeInDefaultTimeZone`. Schedules are asked with `intersect=true`.
+- `fetch_channels(&F: Fetch)` (the page `/liste/drs-kanaler-x37bp` + DRTV Ekstra's page `/kanal/drtv-ekstra_192100`
+  appended if absent, both by path rather than id), `channels(&Net)` (error on empty;
   `dr::channels` re-exports it, so `main.rs` is unchanged), `fetch_schedules(f, ids, from_ms, hours)`,
   `fetch_guide(f, &GuideCache, id, now, GUIDE_HOURS) -> Arc<Vec<Programme>>` (30 min cache by URL; compare with
   `Arc::ptr_eq` to see whether it changed), `keep_running`, `now_and_next`, `on_air`, `time_range`, `next_line`.

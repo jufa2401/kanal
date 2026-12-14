@@ -5,19 +5,25 @@
 //! [`Net`] and [`GuideCache`] are cheap to clone and `Send + Sync`; give each worker a clone.
 //! Time (`now_ms`) is always a parameter, so nothing in here reads the clock and tests need no network.
 
-use crate::danish_time::{HOUR_MS, clock_from_local_iso, parse_iso, utc_date, utc_hour};
+use crate::danish_time::{HOUR_MS, clock_from_local_iso, danish_clock, parse_iso, utc_date, utc_hour};
 use crate::net::Net;
 use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
-const API: &str = "https://production-cdn.dr-massive.com/api";
-const COMMON: &str = "device=web_browser&lang=da";
-/// DR's "Se live tv" list: every live channel with its stream URLs
-const LIVE_LIST_ID: &str = "155156";
+/// DR's new backend (`api.drtv-platform.dr.dk`): ids are UUIDs, page paths keep the old numbers (issue #1)
+const API: &str = "https://api.drtv-platform.dr.dk/api";
+/// The new backend wants `geoLocation` on every call and refuses `sub=Anonymous`; `Anonymous2` is logged-out use
+const COMMON: &str = "device=web_browser&lang=da&geoLocation=dk&sub=Anonymous2";
+/// DR's "Se live tv" list (now `77589cbe-69d7-8dc6-88f8-40efaf8a49a3`, was `155156`): every live channel with its
+/// stream URLs. Read by its page path, which dr.dk links to, rather than by an id that DR has changed once already.
+const LIVE_LIST_PATH: &str = "/liste/drs-kanaler-x37bp";
 /// DRTV Ekstra, DR's channel for events (sport, royal occasions). It is on air only while DR schedules something
-/// (otherwise its stream is a grey waiting picture) and in DR's list only then, so the app adds it last.
-pub const EVENT_CHANNEL_ID: &str = "192100";
+/// (otherwise its stream is a grey waiting picture) and in DR's list only then, so the app adds it last. Read by its
+/// page path (its item is `fd1b3298-3c45-4ba8-adc9-7b18479fc112`).
+pub const EVENT_CHANNEL_PATH: &str = "/kanal/drtv-ekstra_192100";
+/// DRTV Ekstra's number: the end of its path, the same on the old and the new backend (see [`Channel::number`])
+pub const EVENT_CHANNEL_NUMBER: &str = "192100";
 /// A channel's guide for the Live screen's shelf is refetched after this long
 pub const GUIDE_TTL_MS: i64 = 30 * 60 * 1000;
 /// Hours of programmes the Live shelf and the guide fetch back and ahead (the same, so both share cached guides)
@@ -35,7 +41,11 @@ pub fn px(size: i32) -> i32 {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Channel {
+    /// DR's id for the channel: a UUID on the new backend, what schedules are asked and keyed by
     pub id: String,
+    /// The number its page path ends in ("20875" for `/kanal/dr1_20875`): the old backend's id, kept by DR in the
+    /// paths. Channel tiles, live events and anything saved before the new backend name a channel by it.
+    pub number: String,
     pub title: String,
     pub color: String,
     pub hls: String,
@@ -99,6 +109,35 @@ fn text_of(v: Option<&Value>) -> String {
 fn usable(v: Option<&Value>) -> String {
     let s = text_of(v);
     if s == "na" { String::new() } else { s }
+}
+
+/// The number a DR path ends in ("/kanal/dr1_20875" → "20875"), '' when it does not end in `_<digits>`
+pub fn path_number(path: &str) -> String {
+    let digits: String = path.chars().rev().take_while(char::is_ascii_digit).collect::<Vec<_>>().into_iter().rev().collect();
+    if !digits.is_empty() && path[..path.len() - digits.len()].ends_with('_') { digits } else { String::new() }
+}
+
+/// What a channel tile or link names its channel by: its path's number, else the item's id as it is
+pub fn channel_ref(path: &str, item_id: &str) -> String {
+    let n = path_number(path);
+    if n.is_empty() { item_id.to_string() } else { n }
+}
+
+impl Channel {
+    /// Whether `id_or_number` names this channel: its id (UUID), or its path's number (old ids, paths, live events)
+    pub fn is(&self, id_or_number: &str) -> bool {
+        !id_or_number.is_empty() && (self.id == id_or_number || self.number == id_or_number)
+    }
+
+    /// DRTV Ekstra, the channel on air only while DR schedules an event
+    pub fn is_event_channel(&self) -> bool {
+        self.number == EVENT_CHANNEL_NUMBER
+    }
+}
+
+/// The index of the channel `id_or_number` names (see [`Channel::is`])
+pub fn channel_index(channels: &[Channel], id_or_number: &str) -> Option<usize> {
+    channels.iter().position(|c| c.is(id_or_number))
 }
 
 // ---- images
@@ -182,17 +221,19 @@ pub fn to_channel(raw: &Value) -> Option<Channel> {
         return None;
     }
     let id = text_of(raw.get("id"));
+    let number = path_number(raw.get("path").and_then(Value::as_str).unwrap_or(""));
     let images = raw.get("images");
     let image = |k: &str| text_of(images.and_then(|i| i.get(k)));
     let colour = text_of(field("channelHexColour"));
     let no_schedule = text_of(field("noScheduleTitle_max39char"));
     Some(Channel {
-        off_air: if id == EVENT_CHANNEL_ID {
+        off_air: if number == EVENT_CHANNEL_NUMBER {
             if no_schedule.is_empty() { "Ingen udsendelse lige nu".to_string() } else { no_schedule }
         } else {
             String::new()
         },
         id,
+        number,
         title: raw.get("title").and_then(Value::as_str).unwrap_or("?").to_string(),
         color: if colour.is_empty() { "#444444".to_string() } else { colour },
         hls,
@@ -204,18 +245,27 @@ pub fn to_channel(raw: &Value) -> Option<Channel> {
     })
 }
 
+/// "21:55": DR's own Danish time when it sends one (the old backend did), else the instant in Danish time (the new
+/// backend sends only UTC)
+fn clock_of(local: Option<&Value>, ms: i64) -> String {
+    let written = clock_from_local_iso(local.and_then(Value::as_str));
+    if written.is_empty() { danish_clock(ms) } else { written }
+}
+
 /// A programme from a schedule entry; None when its times cannot be read
 pub fn to_programme(raw: &Value) -> Option<Programme> {
     let item = raw.get("item");
     let field = |k: &str| text_of(item.and_then(|i| i.get(k)));
     let short = field("shortDescription");
+    let start = parse_iso(raw.get("startDate")?.as_str()?)?;
+    let end = parse_iso(raw.get("endDate")?.as_str()?)?;
     Some(Programme {
         id: text_of(raw.get("id")),
         channel_id: text_of(raw.get("channelId")),
-        start: parse_iso(raw.get("startDate")?.as_str()?)?,
-        end: parse_iso(raw.get("endDate")?.as_str()?)?,
-        start_clock: clock_from_local_iso(raw.get("startTimeInDefaultTimeZone").and_then(Value::as_str)),
-        end_clock: clock_from_local_iso(raw.get("endTimeInDefaultTimeZone").and_then(Value::as_str)),
+        start,
+        end,
+        start_clock: clock_of(raw.get("startTimeInDefaultTimeZone"), start),
+        end_clock: clock_of(raw.get("endTimeInDefaultTimeZone"), end),
         title: field("title"),
         description: if short.is_empty() { field("description") } else { short },
         image: text_of(item.and_then(|i| i.get("images")).and_then(|i| i.get("tile"))),
@@ -224,21 +274,29 @@ pub fn to_programme(raw: &Value) -> Option<Programme> {
     })
 }
 
-/// DR's list reply (`{items: [...]}`) as channels, `extra` (the event channel's own item) appended when the list
-/// does not have it
+/// DR's list as channels, `extra` (the event channel) appended when the list does not have it. `list` is the list's
+/// page (`{list: {items: [...]}}`) or the list itself (`{items: [...]}`); `extra` the channel's page (`{item: …}`) or
+/// its item.
 pub fn parse_channels(list: &str, extra: Option<&str>) -> Result<Vec<Channel>, String> {
     let json: Value = serde_json::from_str(list).map_err(|e| format!("channels: {e}"))?;
-    let mut raws: Vec<Value> = json
+    let mut channels: Vec<Channel> = json
+        .get("list")
+        .unwrap_or(&json)
         .get("items")
         .and_then(Value::as_array)
-        .cloned()
-        .ok_or_else(|| "channels: no items in DR's list".to_string())?;
-    if let Some(event) = extra.and_then(|t| serde_json::from_str::<Value>(t).ok()) {
-        if !raws.iter().any(|r| text_of(r.get("id")) == EVENT_CHANNEL_ID) {
-            raws.push(event);
+        .ok_or_else(|| "channels: no items in DR's list".to_string())?
+        .iter()
+        .filter_map(to_channel)
+        .collect();
+    let event = extra
+        .and_then(|t| serde_json::from_str::<Value>(t).ok())
+        .and_then(|v| to_channel(v.get("item").unwrap_or(&v)));
+    if let Some(event) = event {
+        if !channels.iter().any(|c| c.id == event.id || (!event.number.is_empty() && c.number == event.number)) {
+            channels.push(event);
         }
     }
-    Ok(raws.iter().filter_map(to_channel).collect())
+    Ok(channels)
 }
 
 /// DR's schedules reply (`[{channelId, schedules: [...]}]`) as programmes per channel id, each sorted by start
@@ -257,18 +315,26 @@ pub fn parse_schedules(text: &str) -> Result<Schedules, String> {
 
 // ---- fetching
 
+/// A page by its path, without the lists of its other entries (`max_list_prefetch=0`: the page's own list and item
+/// are still there)
+fn page_url(path: &str) -> String {
+    format!("{API}/page?path={}&list_page_size=24&max_list_prefetch=0&{COMMON}", path.replace('/', "%2F"))
+}
+
 pub fn channels_url() -> String {
-    format!("{API}/lists/{LIVE_LIST_ID}?page_size=24&sub=Anonymous&{COMMON}")
+    page_url(LIVE_LIST_PATH)
 }
 
 pub fn event_channel_url() -> String {
-    format!("{API}/items/{EVENT_CHANNEL_ID}?sub=Anonymous&{COMMON}")
+    page_url(EVENT_CHANNEL_PATH)
 }
 
-/// `/schedules?` for the channels from `from_ms`'s UTC date and hour, for `hours` hours
+/// `/schedules?` for the channels (their UUIDs) from `from_ms`'s UTC date and hour, for `hours` hours. With
+/// `intersect=true` DR also sends the programmes running across either end of those hours (and a block for each
+/// channel, where without it a channel with no programme starting in the hours is left out).
 pub fn schedule_url(channel_ids: &[String], from_ms: i64, hours: i64) -> String {
     format!(
-        "{API}/schedules?channels={}&date={}&hour={}&duration={hours}&{COMMON}",
+        "{API}/schedules?channels={}&date={}&hour={}&duration={hours}&intersect=true&{COMMON}",
         channel_ids.join("%2C"),
         utc_date(from_ms),
         utc_hour(from_ms)
@@ -430,7 +496,7 @@ pub fn on_air(c: &Channel, list: Option<&[Programme]>, now_ms: i64) -> bool {
 impl Channel {
     pub fn to_json(&self) -> Value {
         json!({
-            "id": self.id, "title": self.title, "color": self.color, "hls": self.hls, "hlsBackup": self.hls_backup,
+            "id": self.id, "number": self.number, "title": self.title, "color": self.color, "hls": self.hls, "hlsBackup": self.hls_backup,
             "hlsSubtitles": self.hls_subtitles, "hlsSyn": self.hls_syn, "logo": self.logo, "image": self.image,
             "offAir": self.off_air
         })
@@ -444,6 +510,7 @@ impl Channel {
         }
         Some(Channel {
             id,
+            number: s("number"),
             title: s("title"),
             color: s("color"),
             hls: s("hls"),
@@ -505,32 +572,39 @@ pub mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    /// A synthetic list reply: DR1 with all streams, DR2, a channel without stream, a non-channel, TVA with "na"
-    pub const LIST: &str = r##"{"items":[
-      {"id":"20875","type":"channel","title":"DR1","images":{"logo":"https://x.example/api/ResizeImage/$value?Format='png'&Width=100&ImageId='1'","tile":"https://x.example/t1.jpg"},
+    /// The new backend's ids of the channels in the samples
+    pub const DR1_ID: &str = "4b2f55f1-0a85-469a-b751-81617f455938";
+    pub const DR2_ID: &str = "1d3b66b5-c688-4127-99d7-ab648bff6c85";
+    pub const EKSTRA_ID: &str = "fd1b3298-3c45-4ba8-adc9-7b18479fc112";
+
+    /// A synthetic list page (`/page?path=/liste/…`): DR1 with all streams, DR2, a channel without stream, a
+    /// non-channel, one without fields
+    pub const LIST: &str = r##"{"id":"p","path":"/liste/drs-kanaler-x37bp","list":{"id":"77589cbe-69d7-8dc6-88f8-40efaf8a49a3","items":[
+      {"id":"4b2f55f1-0a85-469a-b751-81617f455938","type":"channel","title":"DR1","path":"/kanal/dr1_20875","images":{"logo":"https://x.example/v1/dataservice/ResizeImage/$value?Format='png'&Width=100&ImageId='1'","tile":"https://x.example/t1.jpg"},
        "customFields":{"hlsURL":"https://live.example/dr1/master.m3u8","hlsAlternativeURL":"https://live.example/dr1/alt.m3u8","hlsWithSubtitlesURL":"https://live.example/dr1/sub.m3u8","hlsSynURL":"na","channelHexColour":"#e30613"}},
-      {"id":20876,"type":"channel","title":"DR2","images":{},"customFields":{"hlsURL":"https://live.example/dr2/master.m3u8","hlsAlternativeURL":"na"}},
-      {"id":"1","type":"channel","title":"Dead","customFields":{"hlsURL":"na"}},
-      {"id":"2","type":"episode","title":"Not a channel","customFields":{"hlsURL":"https://x"}},
-      {"id":"3","type":"channel","title":"NoFields"}
-    ]}"##;
+      {"id":"1d3b66b5-c688-4127-99d7-ab648bff6c85","type":"channel","title":"DR2","path":"/kanal/dr2_20876","images":{},"customFields":{"hlsURL":"https://live.example/dr2/master.m3u8","hlsAlternativeURL":"na"}},
+      {"id":"d1","type":"channel","title":"Dead","customFields":{"hlsURL":"na"}},
+      {"id":"d2","type":"episode","title":"Not a channel","customFields":{"hlsURL":"https://x"}},
+      {"id":"d3","type":"channel","title":"NoFields"}
+    ]}}"##;
 
-    pub const EVENT: &str = r#"{"id":"192100","type":"channel","title":"DRTV Ekstra","customFields":{"hlsURL":"https://live.example/ekstra/master.m3u8","noScheduleTitle_max39char":"Intet lige nu"}}"#;
+    /// DRTV Ekstra's page (`/page?path=/kanal/drtv-ekstra_192100`)
+    pub const EVENT: &str = r#"{"id":"p2","path":"/kanal/drtv-ekstra_192100","item":{"id":"fd1b3298-3c45-4ba8-adc9-7b18479fc112","type":"channel","title":"DRTV Ekstra","path":"/kanal/drtv-ekstra_192100","customFields":{"hlsURL":"https://live.example/ekstra/master.m3u8","noScheduleTitle_max39char":"Intet lige nu"}}}"#;
 
-    /// Two channels' schedules for 2026-12-03, deliberately out of order for DR1
+    /// Two channels' schedules for 2026-12-03, deliberately out of order for DR1. DR1's carry the old backend's
+    /// Danish times; DR2's, like the new backend, only UTC.
     pub const SCHEDULES: &str = r#"[
-      {"channelId":"20875","schedules":[
-        {"id":"b","channelId":"20875","startDate":"2026-12-03T10:10:00Z","endDate":"2026-12-03T11:00:00Z",
+      {"channelId":"4b2f55f1-0a85-469a-b751-81617f455938","schedules":[
+        {"id":"b","channelId":"4b2f55f1-0a85-469a-b751-81617f455938","startDate":"2026-12-03T10:10:00Z","endDate":"2026-12-03T11:00:00Z",
          "startTimeInDefaultTimeZone":"2026-12-03T11:10:00+01:00","endTimeInDefaultTimeZone":"2026-12-03T12:00:00+01:00",
          "item":{"id":627447,"path":"/episode/b_627447","title":"Sporløs UK","description":"Long description","images":{"tile":"https://x.example/b.jpg"}}},
-        {"id":"a","channelId":"20875","startDate":"2026-12-03T09:10:00Z","endDate":"2026-12-03T10:10:00Z",
+        {"id":"a","channelId":"4b2f55f1-0a85-469a-b751-81617f455938","startDate":"2026-12-03T09:10:00Z","endDate":"2026-12-03T10:10:00Z",
          "startTimeInDefaultTimeZone":"2026-12-03T10:10:00+01:00","endTimeInDefaultTimeZone":"2026-12-03T11:10:00+01:00",
          "item":{"id":"637628","path":"/episode/a_637628","title":"Husdrømme","shortDescription":"Short","description":"Long"}}
       ]},
-      {"channelId":20876,"schedules":[
-        {"id":"c","channelId":20876,"startDate":"2026-12-03T08:00:00Z","endDate":"2026-12-03T13:00:00Z",
-         "startTimeInDefaultTimeZone":"2026-12-03T09:00:00+01:00","endTimeInDefaultTimeZone":"2026-12-03T14:00:00+01:00","item":{"title":"Nyhedsblok"}},
-        {"id":"bad","channelId":20876,"startDate":"garbage","endDate":"2026-12-03T13:00:00Z"}
+      {"channelId":"1d3b66b5-c688-4127-99d7-ab648bff6c85","schedules":[
+        {"id":"c","channelId":"1d3b66b5-c688-4127-99d7-ab648bff6c85","startDate":"2026-12-03T08:00:00Z","endDate":"2026-12-03T13:00:00Z","item":{"title":"Nyhedsblok"}},
+        {"id":"bad","channelId":"1d3b66b5-c688-4127-99d7-ab648bff6c85","startDate":"garbage","endDate":"2026-12-03T13:00:00Z"}
       ]}
     ]"#;
 
@@ -578,7 +652,8 @@ pub mod tests {
     #[test]
     fn channels_parse_like_the_web_app() {
         let list = parse_channels(LIST, None).unwrap();
-        assert_eq!(list.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["20875", "20876"]);
+        assert_eq!(list.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), [DR1_ID, DR2_ID]);
+        assert_eq!(list.iter().map(|c| c.number.as_str()).collect::<Vec<_>>(), ["20875", "20876"], "from the paths");
         let dr1 = &list[0];
         assert_eq!(dr1.title, "DR1");
         assert_eq!(dr1.color, "#e30613");
@@ -588,7 +663,7 @@ pub mod tests {
         assert_eq!(dr1.image, "https://x.example/t1.jpg");
         assert_eq!(dr1.off_air, "");
         let dr2 = &list[1];
-        assert_eq!(dr2.id, "20876", "numeric ids become text");
+        assert_eq!(dr2.number, "20876");
         assert_eq!(dr2.color, "#444444");
         assert_eq!(dr2.hls_backup, "");
         assert_eq!(dr2.logo, "");
@@ -599,15 +674,21 @@ pub mod tests {
         let list = sample_channels();
         assert_eq!(list.len(), 3);
         let ekstra = list.last().unwrap();
-        assert_eq!(ekstra.id, EVENT_CHANNEL_ID);
+        assert_eq!((ekstra.id.as_str(), ekstra.number.as_str()), (EKSTRA_ID, EVENT_CHANNEL_NUMBER));
+        assert!(ekstra.is_event_channel());
         assert_eq!(ekstra.off_air, "Intet lige nu");
         // Already in DR's list: not added twice
-        let with = LIST.replacen("\"items\":[", &format!("\"items\":[{EVENT},"), 1);
+        let item = serde_json::from_str::<Value>(EVENT).unwrap()["item"].to_string();
+        let with = LIST.replacen("\"items\":[", &format!("\"items\":[{item},"), 1);
         let list = parse_channels(&with, Some(EVENT)).unwrap();
-        assert_eq!(list.iter().filter(|c| c.id == EVENT_CHANNEL_ID).count(), 1);
-        // Without noScheduleTitle: the default
-        let bare = r#"{"id":"192100","type":"channel","title":"E","customFields":{"hlsURL":"https://h"}}"#;
+        assert_eq!(list.iter().filter(|c| c.is_event_channel()).count(), 1);
+        assert_eq!(list[0].id, EKSTRA_ID, "where DR's list has it");
+        // The bare item (`/items/{id}`) works as well as its page; without noScheduleTitle: the default
+        let bare = r#"{"id":"e","type":"channel","title":"E","path":"/kanal/drtv-ekstra_192100","customFields":{"hlsURL":"https://h"}}"#;
         assert_eq!(parse_channels(LIST, Some(bare)).unwrap().last().unwrap().off_air, "Ingen udsendelse lige nu");
+        // The same in the old backend's bare list shape
+        let old = serde_json::from_str::<Value>(LIST).unwrap()["list"].to_string();
+        assert_eq!(parse_channels(&old, Some(EVENT)).unwrap(), sample_channels());
         // A broken extra reply is ignored
         assert_eq!(parse_channels(LIST, Some("not json")).unwrap().len(), 2);
     }
@@ -622,7 +703,7 @@ pub mod tests {
     #[test]
     fn schedules_parse_and_sort() {
         let s = sample_schedules();
-        let dr1 = &s["20875"];
+        let dr1 = &s[DR1_ID];
         assert_eq!(dr1.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["a", "b"], "sorted by start");
         let a = &dr1[0];
         assert_eq!(a.start, iso("2026-12-03T09:10:00Z"));
@@ -636,19 +717,47 @@ pub mod tests {
         assert_eq!(b.item_id, "627447", "numeric item ids become text");
         assert_eq!(b.image, "https://x.example/b.jpg");
         // Numeric channelId key; a programme with unreadable times is dropped
-        let dr2 = &s["20876"];
+        let dr2 = &s[DR2_ID];
         assert_eq!(dr2.len(), 1);
         assert_eq!((dr2[0].title.as_str(), dr2[0].item_id.as_str(), dr2[0].path.as_str()), ("Nyhedsblok", "", ""));
-        assert_eq!(dr2[0].channel_id, "20876");
+        assert_eq!(dr2[0].channel_id, DR2_ID);
+        // Without DR's Danish times (the new backend): the instants in Danish time, 08:00Z = 09:00 in winter
+        assert_eq!((dr2[0].start_clock.as_str(), dr2[0].end_clock.as_str()), ("09:00", "14:00"));
     }
 
     #[test]
     fn schedule_url_matches_the_ts() {
         let from = iso("2026-12-03T07:30:00Z");
         assert_eq!(
-            schedule_url(&["20875".into(), "20876".into()], from, 6),
-            "https://production-cdn.dr-massive.com/api/schedules?channels=20875%2C20876&date=2026-12-03&hour=7&duration=6&device=web_browser&lang=da"
+            schedule_url(&[DR1_ID.into(), DR2_ID.into()], from, 6),
+            "https://api.drtv-platform.dr.dk/api/schedules?channels=4b2f55f1-0a85-469a-b751-81617f455938%2C1d3b66b5-c688-4127-99d7-ab648bff6c85&date=2026-12-03&hour=7&duration=6&intersect=true&device=web_browser&lang=da&geoLocation=dk&sub=Anonymous2"
         );
+    }
+
+    #[test]
+    fn channel_urls_are_pages_by_path() {
+        assert_eq!(
+            channels_url(),
+            "https://api.drtv-platform.dr.dk/api/page?path=%2Fliste%2Fdrs-kanaler-x37bp&list_page_size=24&max_list_prefetch=0&device=web_browser&lang=da&geoLocation=dk&sub=Anonymous2"
+        );
+        assert!(event_channel_url().contains("/page?path=%2Fkanal%2Fdrtv-ekstra_192100&"), "{}", event_channel_url());
+    }
+
+    #[test]
+    fn channels_are_found_by_id_or_path_number() {
+        let list = sample_channels();
+        assert_eq!(channel_index(&list, DR2_ID), Some(1));
+        assert_eq!(channel_index(&list, "20876"), Some(1), "an old id, a path's number, a live event's ChannelId");
+        assert_eq!(channel_index(&list, "192100"), Some(2));
+        assert_eq!(channel_index(&list, ""), None);
+        assert_eq!(channel_index(&list, "99"), None);
+        assert_eq!(path_number("/kanal/drtv_192099"), "192099");
+        assert_eq!(path_number("/kanal/dr1"), "");
+        assert_eq!(path_number("/episode/tva-xax28"), "", "not after a '_'");
+        assert_eq!(path_number(""), "");
+        assert_eq!(channel_ref("/kanal/dr1_20875", DR1_ID), "20875");
+        assert_eq!(channel_ref("", DR1_ID), DR1_ID, "a UUID is taken whole");
+        assert_eq!(channel_ref("/kanal/x", "20876"), "20876");
     }
 
     #[test]
@@ -662,7 +771,7 @@ pub mod tests {
     #[test]
     fn now_next_and_on_air() {
         let s = sample_schedules();
-        let list = Some(s["20875"].as_slice());
+        let list = Some(s[DR1_ID].as_slice());
         let at = |t: &str| now_and_next(list, iso(t));
         let before = at("2026-12-03T08:00:00Z");
         assert!(before.now.is_none());
@@ -691,31 +800,32 @@ pub mod tests {
         let last = sample_schedules();
         let now = iso("2026-12-03T10:00:00Z");
         // A fresh reply that starts after DR2's news block began
-        let late = Programme { id: "z".into(), channel_id: "20876".into(), start: iso("2026-12-03T13:00:00Z"), end: iso("2026-12-03T14:00:00Z"), ..Default::default() };
-        let mut fresh: Schedules = [("20876".to_string(), vec![late.clone()]), ("20875".to_string(), vec![])].into();
+        let late = Programme { id: "z".into(), channel_id: DR2_ID.into(), start: iso("2026-12-03T13:00:00Z"), end: iso("2026-12-03T14:00:00Z"), ..Default::default() };
+        let mut fresh: Schedules = [(DR2_ID.to_string(), vec![late.clone()]), (DR1_ID.to_string(), vec![])].into();
         keep_running(&mut fresh, &last, now);
-        assert_eq!(fresh["20876"].iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["c", "z"]);
-        // 20875 had nothing fresh: both of its running/coming programmes that end after now are kept (first = MAX)
-        assert_eq!(fresh["20875"].iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["a", "b"]);
+        assert_eq!(fresh[DR2_ID].iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["c", "z"]);
+        // DR1 had nothing fresh: both of its running/coming programmes that end after now are kept (first = MAX)
+        assert_eq!(fresh[DR1_ID].iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["a", "b"]);
         // Already ended: dropped
-        let mut fresh: Schedules = [("20876".to_string(), vec![late])].into();
+        let mut fresh: Schedules = [(DR2_ID.to_string(), vec![late])].into();
         keep_running(&mut fresh, &last, iso("2026-12-03T13:30:00Z"));
-        assert_eq!(fresh["20876"].len(), 1);
+        assert_eq!(fresh[DR2_ID].len(), 1);
         // A programme the fresh list starts with is not duplicated
         let mut fresh = sample_schedules();
         keep_running(&mut fresh, &last, now);
-        assert_eq!(fresh["20876"].len(), 1);
-        assert_eq!(fresh["20875"].len(), 2);
+        assert_eq!(fresh[DR2_ID].len(), 1);
+        assert_eq!(fresh[DR1_ID].len(), 2);
     }
 
     #[test]
     fn fetch_channels_with_and_without_the_event_channel() {
-        let net = Fake::new(vec![("/lists/155156", Ok(LIST)), ("/items/192100", Ok(EVENT))]);
+        let (list_page, event_page) = ("path=%2Fliste%2Fdrs-kanaler-x37bp&", "path=%2Fkanal%2Fdrtv-ekstra_192100&");
+        let net = Fake::new(vec![(list_page, Ok(LIST)), (event_page, Ok(EVENT))]);
         let list = fetch_channels(&net).unwrap();
         assert_eq!(list.len(), 3);
-        let net = Fake::new(vec![("/lists/155156", Ok(LIST)), ("/items/192100", Err("404"))]);
+        let net = Fake::new(vec![(list_page, Ok(LIST)), (event_page, Err("404"))]);
         assert_eq!(fetch_channels(&net).unwrap().len(), 2);
-        let net = Fake::new(vec![("/lists/155156", Err("offline")), ("/items/192100", Ok(EVENT))]);
+        let net = Fake::new(vec![(list_page, Err("offline")), (event_page, Ok(EVENT))]);
         assert_eq!(fetch_channels(&net).unwrap_err(), "offline");
     }
 
@@ -724,21 +834,21 @@ pub mod tests {
         let net = Fake::new(vec![("/schedules", Ok(SCHEDULES))]);
         let cache = GuideCache::new();
         let now = iso("2026-12-03T09:30:00Z");
-        let a = fetch_guide(&net, &cache, "20875", now, GUIDE_HOURS).unwrap();
+        let a = fetch_guide(&net, &cache, DR1_ID, now, GUIDE_HOURS).unwrap();
         assert_eq!(a.len(), 2);
-        let b = fetch_guide(&net, &cache, "20875", now + 29 * 60_000, GUIDE_HOURS).unwrap();
+        let b = fetch_guide(&net, &cache, DR1_ID, now + 29 * 60_000, GUIDE_HOURS).unwrap();
         assert!(Arc::ptr_eq(&a, &b), "same hour, within the TTL: the kept list");
         assert_eq!(net.calls.load(Ordering::SeqCst), 1);
         // 31 minutes on, still the same hour? 09:30 + 31 = 10:01: another hour, so another URL
-        let c = fetch_guide(&net, &cache, "20875", now + 31 * 60_000, GUIDE_HOURS).unwrap();
+        let c = fetch_guide(&net, &cache, DR1_ID, now + 31 * 60_000, GUIDE_HOURS).unwrap();
         assert!(!Arc::ptr_eq(&a, &c));
         assert_eq!(net.calls.load(Ordering::SeqCst), 2);
         // Clones share the cache; clear() empties it
         let other = cache.clone();
-        let d = fetch_guide(&net, &other, "20875", now + 31 * 60_000, GUIDE_HOURS).unwrap();
+        let d = fetch_guide(&net, &other, DR1_ID, now + 31 * 60_000, GUIDE_HOURS).unwrap();
         assert!(Arc::ptr_eq(&c, &d));
         cache.clear();
-        fetch_guide(&net, &cache, "20875", now, GUIDE_HOURS).unwrap();
+        fetch_guide(&net, &cache, DR1_ID, now, GUIDE_HOURS).unwrap();
         assert_eq!(net.calls.load(Ordering::SeqCst), 3);
         // A channel DR has no block for: empty
         let none = fetch_guide(&net, &cache, "999", now, GUIDE_HOURS).unwrap();
@@ -751,8 +861,8 @@ pub mod tests {
         let cache = GuideCache::new();
         // 09:30 UTC: from 03:00 UTC (6 h back from 09:00), 13 hours
         let now = iso("2026-12-03T09:30:00Z");
-        fetch_guide(&net, &cache, "20875", now, 6).unwrap();
-        let hit = cache.get(&schedule_url(&["20875".into()], iso("2026-12-03T03:00:00Z"), 13), GUIDE_TTL_MS, now);
+        fetch_guide(&net, &cache, DR1_ID, now, 6).unwrap();
+        let hit = cache.get(&schedule_url(&[DR1_ID.into()], iso("2026-12-03T03:00:00Z"), 13), GUIDE_TTL_MS, now);
         assert!(hit.is_some());
     }
 
@@ -820,7 +930,7 @@ pub mod tests {
 
     #[test]
     fn labels() {
-        let p = &sample_schedules()["20875"][0];
+        let p = &sample_schedules()[DR1_ID][0];
         assert_eq!(time_range(p), "10:10 – 11:10");
         assert_eq!(next_line(p), "Næste 10:10  Husdrømme");
     }
@@ -836,7 +946,7 @@ pub mod tests {
         // The web app's key names
         let j = channels[0].to_json();
         assert_eq!(j["hlsSubtitles"], "https://live.example/dr1/sub.m3u8");
-        assert!(schedules_to_json(&s)["20875"][0]["itemId"].is_string());
+        assert!(schedules_to_json(&s)[DR1_ID][0]["itemId"].is_string());
         assert!(Channel::from_json(&json!({})).is_none());
     }
 }

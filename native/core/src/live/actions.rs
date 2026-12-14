@@ -2,7 +2,7 @@
 //! `moreAbout`, `pickProgramme`, `openEvent`, `programmeItem`, `startOver`, `toastAirs`, `openItem` for channels).
 //! Nothing here plays or shows anything: each function returns what the UI should do.
 
-use crate::api::schedules::{Channel, Programme, logo_url, time_range};
+use crate::api::schedules::{Channel, Programme, logo_url, path_number, time_range};
 use crate::danish_time::danish_when;
 use crate::live::state::{EVENT_EARLY_MS, programme_when};
 use serde_json::Value;
@@ -165,9 +165,13 @@ pub fn more_about(index: usize, p: &Programme, channel: &Channel, now_ms: i64) -
 pub struct LiveEvent {
     pub start: i64,
     pub end: i64,
+    /// `customFields.ChannelId`: the channel's UUID on the new backend (a number on the old one), else the number of
+    /// `ChannelItemPath`; either finds the channel (`schedules::channel_index`)
     pub channel_id: String,
-    /// The recording once it is over ('' = none)
+    /// The recording's old numeric id once it is over, from a `vodItemWatchPath` ending in `_<digits>` ('' = none)
     pub vod_id: String,
+    /// The recording's watch path as DR gives it ('' = none): what finds it on the new backend, whose ids are UUIDs
+    pub vod_path: String,
 }
 
 impl LiveEvent {
@@ -179,16 +183,14 @@ impl LiveEvent {
         }
         let start = parse_iso(raw.get("eventStartDate")?.as_str()?)?;
         let end = parse_iso(raw.get("eventEndDate")?.as_str()?)?;
-        let channel_id = match raw.get("customFields").and_then(|c| c.get("ChannelId")) {
-            Some(Value::String(s)) => s.clone(),
+        let cf = raw.get("customFields");
+        let channel_id = match cf.and_then(|c| c.get("ChannelId")) {
+            Some(Value::String(s)) if !s.is_empty() => s.clone(),
             Some(Value::Number(n)) => n.to_string(),
-            _ => String::new(),
+            _ => path_number(cf.and_then(|c| c.get("ChannelItemPath")).and_then(Value::as_str).unwrap_or("")),
         };
-        // vodItemWatchPath ends in _<digits>
-        let path = raw.get("vodItemWatchPath").and_then(Value::as_str).unwrap_or("");
-        let digits: String = path.chars().rev().take_while(char::is_ascii_digit).collect::<Vec<_>>().into_iter().rev().collect();
-        let vod_id = if !digits.is_empty() && path[..path.len() - digits.len()].ends_with('_') { digits } else { String::new() };
-        Some(LiveEvent { start, end, channel_id, vod_id })
+        let vod_path = raw.get("vodItemWatchPath").and_then(Value::as_str).unwrap_or("").to_string();
+        Some(LiveEvent { start, end, channel_id, vod_id: path_number(&vod_path), vod_path })
     }
 }
 
@@ -197,22 +199,23 @@ impl LiveEvent {
 pub enum EventAction {
     /// On now or about to start: its channel, full screen
     WatchLive(usize),
-    /// Over, and DR has the recording: play it (a programme item with this id, the event's title, description and pictures)
-    PlayRecording { vod_id: String },
+    /// Over, and DR has the recording: play it (a programme item with this id or watch path, the event's title,
+    /// description and pictures)
+    PlayRecording { vod_id: String, vod_path: String },
     Toast(String),
 }
 
 /// DR's live sport and events: on now (or 15 minutes before), its channel; over, the recording; later, when and where
 pub fn open_event(title: &str, e: &LiveEvent, channels: &[Channel], now_ms: i64) -> EventAction {
-    let index = channels.iter().position(|c| c.id == e.channel_id);
+    let index = crate::api::schedules::channel_index(channels, &e.channel_id);
     if now_ms >= e.start - EVENT_EARLY_MS && now_ms < e.end {
         return match index {
             Some(i) => EventAction::WatchLive(i),
             None => EventAction::Toast(format!("\"{title}\" sendes nu, men kanalen findes ikke i listen over live-kanaler.")),
         };
     }
-    if now_ms >= e.end && !e.vod_id.is_empty() {
-        return EventAction::PlayRecording { vod_id: e.vod_id.clone() };
+    if now_ms >= e.end && !(e.vod_id.is_empty() && e.vod_path.is_empty()) {
+        return EventAction::PlayRecording { vod_id: e.vod_id.clone(), vod_path: e.vod_path.clone() };
     }
     if now_ms >= e.end {
         return EventAction::Toast(format!("\"{title}\" er slut, og DR har ikke lagt den ud endnu."));
@@ -221,13 +224,10 @@ pub fn open_event(title: &str, e: &LiveEvent, channels: &[Channel], now_ms: i64)
 }
 
 /// A channel tile (item type "channel", or a path under "/kanal/"): the channel's index in the live list, else the
-/// text to toast. The id is the trailing digits of the path, else of the item id.
+/// text to toast. The channel is the number the path ends in, else the item id (a UUID, or an old numeric id).
 pub fn open_channel_item(path: &str, item_id: &str, channels: &[Channel]) -> Result<usize, String> {
-    let trailing = |s: &str| -> String {
-        s.chars().rev().take_while(char::is_ascii_digit).collect::<Vec<_>>().into_iter().rev().collect()
-    };
-    let id = trailing(if path.is_empty() { item_id } else { path });
-    channels.iter().position(|c| c.id == id).ok_or_else(|| "Kanalen findes ikke i listen over live-kanaler.".to_string())
+    crate::api::schedules::channel_index(channels, &crate::api::schedules::channel_ref(path, item_id))
+        .ok_or_else(|| "Kanalen findes ikke i listen over live-kanaler.".to_string())
 }
 
 /// Whether an item opens a channel (`item.type === 'channel' || item.path.indexOf('/kanal/') === 0`)
@@ -238,7 +238,7 @@ pub fn is_channel_item(kind: &str, path: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::schedules::tests::{iso, sample_channels, sample_schedules};
+    use crate::api::schedules::tests::{DR1_ID, iso, sample_channels, sample_schedules};
     use serde_json::json;
 
     fn dr1() -> Channel {
@@ -285,7 +285,7 @@ mod tests {
         let s = start_over(&p, &dr1()).unwrap();
         assert_eq!(s.from_s, 0);
         assert_eq!(s.item.id, "55");
-        assert_eq!(s.channel_id, "20875");
+        assert_eq!(s.channel_id, DR1_ID);
         assert!(s.logo_url.contains("Width=66&") || s.logo_url.contains("Width=66"), "{}", s.logo_url);
         assert!(start_over(&prog("2026-12-03T19:45:00Z", "2026-12-03T20:30:00Z", ""), &dr1()).is_none());
     }
@@ -371,7 +371,7 @@ mod tests {
     }
 
     fn event(start: &str, end: &str, vod: &str, channel: &str) -> LiveEvent {
-        LiveEvent { start: iso(start), end: iso(end), channel_id: channel.into(), vod_id: vod.into() }
+        LiveEvent { start: iso(start), end: iso(end), channel_id: channel.into(), vod_id: vod.into(), vod_path: String::new() }
     }
 
     #[test]
@@ -385,7 +385,16 @@ mod tests {
         assert!(matches!(at("2026-12-03T17:44:59Z"), EventAction::Toast(_)));
         assert_eq!(at("2026-12-03T19:59:59Z"), EventAction::WatchLive(1));
         // Over with a recording
-        assert_eq!(at("2026-12-03T20:00:00Z"), EventAction::PlayRecording { vod_id: "777".into() });
+        assert_eq!(at("2026-12-03T20:00:00Z"), EventAction::PlayRecording { vod_id: "777".into(), vod_path: String::new() });
+        // A recording known only by its watch path (no old number): played by the path
+        let by_path = LiveEvent { vod_id: String::new(), vod_path: "/se/testkamp-x1a2b".into(), ..e.clone() };
+        assert_eq!(
+            open_event("Testkamp", &by_path, &channels, iso("2026-12-03T20:00:00Z")),
+            EventAction::PlayRecording { vod_id: String::new(), vod_path: "/se/testkamp-x1a2b".into() }
+        );
+        // Its channel by the new backend's UUID, as event items carry it now
+        let by_uuid = LiveEvent { channel_id: crate::api::schedules::tests::DR2_ID.into(), ..e.clone() };
+        assert_eq!(open_event("Testkamp", &by_uuid, &channels, iso("2026-12-03T19:00:00Z")), EventAction::WatchLive(1));
         // Over without
         let no_vod = event("2026-12-03T18:00:00Z", "2026-12-03T20:00:00Z", "", "20876");
         assert_eq!(
@@ -412,16 +421,28 @@ mod tests {
             "customFields": {"ChannelId": 192100}, "vodItemWatchPath": "/se/testkamp_123456"
         });
         let e = LiveEvent::from_raw(&raw).unwrap();
-        assert_eq!(e, event("2026-12-03T18:00:00Z", "2026-12-03T20:00:00Z", "123456", "192100"));
+        assert_eq!(e, LiveEvent { vod_path: "/se/testkamp_123456".into(), ..event("2026-12-03T18:00:00Z", "2026-12-03T20:00:00Z", "123456", "192100") });
         let mut raw2 = raw.clone();
         raw2["vodItemWatchPath"] = json!("/se/no-id");
-        assert_eq!(LiveEvent::from_raw(&raw2).unwrap().vod_id, "");
+        let e2 = LiveEvent::from_raw(&raw2).unwrap();
+        assert_eq!((e2.vod_id.as_str(), e2.vod_path.as_str()), ("", "/se/no-id"));
         raw2["vodItemWatchPath"] = json!("/se/x_");
         assert_eq!(LiveEvent::from_raw(&raw2).unwrap().vod_id, "");
         raw2.as_object_mut().unwrap().remove("vodItemWatchPath");
         raw2["customFields"] = json!({"ChannelId": "20875"});
         let e = LiveEvent::from_raw(&raw2).unwrap();
         assert_eq!((e.vod_id.as_str(), e.channel_id.as_str()), ("", "20875"));
+        // The new backend's shape (seen 2026-12-14): ChannelId is the channel's UUID, with its page path beside it
+        let new = json!({
+            "type": "event", "eventStartDate": "2026-12-15T16:15:00+00:00", "eventEndDate": "2026-12-15T17:15:00+00:00",
+            "customFields": {"ChannelId": "1d3b66b5-c688-4127-99d7-ab648bff6c85", "ChannelItemPath": "/kanal/dr2_20876"}
+        });
+        let e = LiveEvent::from_raw(&new).unwrap();
+        assert_eq!((e.channel_id.as_str(), e.vod_id.as_str(), e.vod_path.as_str()), ("1d3b66b5-c688-4127-99d7-ab648bff6c85", "", ""));
+        // Without ChannelId: the number of ChannelItemPath
+        let mut no_id = new.clone();
+        no_id["customFields"] = json!({"ChannelItemPath": "/kanal/dr2_20876"});
+        assert_eq!(LiveEvent::from_raw(&no_id).unwrap().channel_id, "20876");
         assert!(LiveEvent::from_raw(&json!({"type": "episode"})).is_none());
         assert!(LiveEvent::from_raw(&json!({"type": "event", "eventStartDate": "2026-12-03T18:00:00Z"})).is_none());
     }
@@ -431,6 +452,8 @@ mod tests {
         let channels = sample_channels();
         assert_eq!(open_channel_item("/kanal/dr2_20876", "x", &channels), Ok(1));
         assert_eq!(open_channel_item("", "20875", &channels), Ok(0));
+        assert_eq!(open_channel_item("", DR1_ID, &channels), Ok(0), "the new backend's id");
+        assert_eq!(open_channel_item("/kanal/drtv-ekstra_192100", "", &channels), Ok(2));
         assert_eq!(open_channel_item("/kanal/dr3_99", "20875", &channels).unwrap_err(), "Kanalen findes ikke i listen over live-kanaler.");
         assert!(open_channel_item("/kanal/none", "", &channels).is_err());
         assert!(is_channel_item("channel", ""));
@@ -443,7 +466,7 @@ mod tests {
         // From the fixture: DR1's "Husdrømme" 09:10-10:10Z with item 637628
         let s = sample_schedules();
         let c = dr1();
-        let a = programme_actions(0, &s["20875"][0], &c, iso("2026-12-03T09:30:00Z"));
+        let a = programme_actions(0, &s[DR1_ID][0], &c, iso("2026-12-03T09:30:00Z"));
         match &a[1].action {
             ProgrammeAction::StartOver(s) => {
                 assert_eq!(s.item.id, "637628");

@@ -884,7 +884,10 @@ impl KanalApp {
             return;
         }
         let (moved, _) = self.with_top(|s, env| s.hover(row, col, env));
-        if moved == Some(true) {
+        // The pointer on the tile the screen's focus already rests on (the first one, after the menu was used) moves
+        // nothing in the screen, but still takes the focus from the menu: else that tile never lights, and its preview
+        // clip never starts
+        if moved == Some(true) || (moved.is_some() && self.menu_focused) {
             self.menu_focused = false;
             cx.notify();
         }

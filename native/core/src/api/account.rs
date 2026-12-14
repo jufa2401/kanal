@@ -95,13 +95,6 @@ fn count(v: &Value) -> u32 {
     v.as_f64().filter(|n| *n > 0.0).unwrap_or(0.0) as u32
 }
 
-/// An event's recording as an item id to play ('' = none). The new backend knows items by UUID; the number at the end
-/// of `vodItemWatchPath` is the old backend's id (its paths keep it), which the new one does not find, so it is not
-/// used. The id comes from `vodItemId` or `vodItem.id` (field names not seen on the new backend yet: no event was on
-/// its pages on 2026-12-14; issue #1); without one the event has no recording to play.
-pub fn recording_id(raw: &Value) -> String {
-    [&raw["vodItemId"], &raw["vodItem"]["id"]].into_iter().map(id_text).find(|id| !id.is_empty() && id != "0").unwrap_or_default()
-}
 
 /// catalog.ts `toItem`
 pub fn to_item(raw: &Value) -> Item {
@@ -140,7 +133,8 @@ pub fn to_item(raw: &Value) -> Item {
     if kind == "event"
         && let (Some(start), Some(end)) = (raw["eventStartDate"].as_str().filter(|s| !s.is_empty()), raw["eventEndDate"].as_str().filter(|s| !s.is_empty()))
     {
-        let vod_id = recording_id(raw);
+        // The recording's page path (catalog::recording_path), as catalogue and search give it
+        let vod_id = super::catalog::recording_path(raw);
         item.event = Some(LiveEvent {
             start: super::auth::parse_iso_ms(start).unwrap_or(0),
             end: super::auth::parse_iso_ms(end).unwrap_or(0),
@@ -476,6 +470,7 @@ impl Account {
     /// One page of "Se videre" or "Min liste" by DR's paging path (a row's `next`/`pages`, which already carries
     /// page and sub). "Se videre" comes with its tiles' progress.
     pub fn user_list(&self, list: UserList, path: &str) -> Result<UserListPage, HttpError> {
+        let path = user_list_path(path);
         let url = format!("{API_LOGIN}{path}&page_size={LIST_SIZE}&device=web_browser&lang=da&geoLocation=dk");
         let raw = self.cached(&url, PAGE_TTL_MS)?;
         let mut items = map_items(&raw["items"]);
@@ -630,6 +625,20 @@ impl Account {
     }
 }
 
+/// The paging path of a front-page user row as the new backend answers it. Its pages name
+/// `/account/profiles/watched/list` and `/account/profiles/bookmarks/list`, which give 404 (seen 2026-12-14); DR's web
+/// app reads `/account/profile/continue-watching/list` and `/account/profile/bookmarks/list`, as the old backend named
+/// them. Other paths are kept.
+pub fn user_list_path(path: &str) -> String {
+    if let Some(rest) = path.strip_prefix("/account/profiles/watched/list") {
+        return format!("/account/profile/continue-watching/list{rest}");
+    }
+    match path.strip_prefix("/account/profiles/") {
+        Some(rest) => format!("/account/profile/{rest}"),
+        None => path.to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::auth::{Session, Token};
@@ -678,10 +687,10 @@ mod tests {
         // Events
         let ev = to_item(&json!({"id": 9, "type": "event", "eventStartDate": "2027-01-15T10:00:00Z", "eventEndDate": "2027-01-15T12:00:00Z", "vodItemWatchPath": "/se/x_1234", "vodItemId": "0b1c2d3e-0000-4000-8000-000000000001", "customFields": {"ChannelId": "192100"}}));
         let e = ev.event.unwrap();
-        assert_eq!((e.start, e.end - e.start, e.channel_id.as_str(), e.vod_id.as_str()), (1_800_007_200_000, 7_200_000, "192100", "0b1c2d3e-0000-4000-8000-000000000001"));
-        // The old id at the end of the watch path is not a recording on the new backend
-        assert_eq!(recording_id(&json!({"vodItemWatchPath": "/se/x_1234"})), "");
-        assert_eq!(recording_id(&json!({"vodItem": {"id": "u-1"}})), "u-1");
+        assert_eq!((e.start, e.end - e.start, e.channel_id.as_str(), e.vod_id.as_str()), (1_800_007_200_000, 7_200_000, "192100", "/se/x_1234"));
+        // The recording is its page path: customFields.VodItemPath first (what DR's web app reads)
+        let ev = to_item(&json!({"id": 9, "type": "event", "eventStartDate": "2027-01-15T10:00:00Z", "eventEndDate": "2027-01-15T12:00:00Z", "vodItemWatchPath": "/se/x_1234", "customFields": {"VodItemPath": "/se/y_5678"}}));
+        assert_eq!(ev.event.unwrap().vod_id, "/se/y_5678");
     }
 
     #[test]
@@ -1017,6 +1026,15 @@ mod tests {
         acc.bookmark_items(1).unwrap();
         assert_eq!(http.count(Method::Get, API_LOGIN), 2);
         assert_eq!(lock(&acc.inner.listeners).len(), 1);
+    }
+
+    #[test]
+    fn the_new_backends_user_row_paths_are_read_as_the_web_app_reads_them() {
+        assert_eq!(user_list_path("/account/profiles/watched/list?page=1&sub=Registered"), "/account/profile/continue-watching/list?page=1&sub=Registered");
+        assert_eq!(user_list_path("/account/profiles/bookmarks/list?page=2&sub=Registered"), "/account/profile/bookmarks/list?page=2&sub=Registered");
+        // The old backend's names, and anything else, as they are
+        assert_eq!(user_list_path("/account/profile/continue-watching/list?page=1"), "/account/profile/continue-watching/list?page=1");
+        assert_eq!(user_list_path("/lists/x?page=1"), "/lists/x?page=1");
     }
 
     #[test]

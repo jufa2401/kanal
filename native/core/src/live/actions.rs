@@ -189,8 +189,9 @@ impl LiveEvent {
             Some(Value::Number(n)) => n.to_string(),
             _ => path_number(cf.and_then(|c| c.get("ChannelItemPath")).and_then(Value::as_str).unwrap_or("")),
         };
-        let vod_path = raw.get("vodItemWatchPath").and_then(Value::as_str).unwrap_or("").to_string();
-        Some(LiveEvent { start, end, channel_id, vod_id: path_number(&vod_path), vod_path })
+        // The recording's page path, as catalogue and search give it (the number at its end is the old backend's id)
+        let vod_path = crate::api::catalog::recording_path(raw);
+        Some(LiveEvent { start, end, channel_id, vod_id: vod_path.clone(), vod_path })
     }
 }
 
@@ -421,13 +422,13 @@ mod tests {
             "customFields": {"ChannelId": 192100}, "vodItemWatchPath": "/se/testkamp_123456"
         });
         let e = LiveEvent::from_raw(&raw).unwrap();
-        assert_eq!(e, LiveEvent { vod_path: "/se/testkamp_123456".into(), ..event("2026-12-03T18:00:00Z", "2026-12-03T20:00:00Z", "123456", "192100") });
+        // The recording is its page path (the number at its end is the old backend's id, unknown to the new one)
+        assert_eq!(e, LiveEvent { vod_path: "/se/testkamp_123456".into(), ..event("2026-12-03T18:00:00Z", "2026-12-03T20:00:00Z", "/se/testkamp_123456", "192100") });
         let mut raw2 = raw.clone();
-        raw2["vodItemWatchPath"] = json!("/se/no-id");
+        raw2["customFields"]["VodItemPath"] = json!("/se/testkamp-genudsendelse_123457");
         let e2 = LiveEvent::from_raw(&raw2).unwrap();
-        assert_eq!((e2.vod_id.as_str(), e2.vod_path.as_str()), ("", "/se/no-id"));
-        raw2["vodItemWatchPath"] = json!("/se/x_");
-        assert_eq!(LiveEvent::from_raw(&raw2).unwrap().vod_id, "");
+        assert_eq!((e2.vod_id.as_str(), e2.vod_path.as_str()), ("/se/testkamp-genudsendelse_123457", "/se/testkamp-genudsendelse_123457"));
+        raw2["customFields"] = json!({"ChannelId": 192100});
         raw2.as_object_mut().unwrap().remove("vodItemWatchPath");
         raw2["customFields"] = json!({"ChannelId": "20875"});
         let e = LiveEvent::from_raw(&raw2).unwrap();

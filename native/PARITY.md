@@ -14,7 +14,7 @@ Tick items off here as they land on the TV, with the commit that did it.
   GPU renderer, transparent where video shows; text drawn by fontdue on LG's fonts
   (`/usr/share/fonts/LG_Smart_UI-{Regular,SemiBold}.ttf`); WebP through the TV's libwebp (dlopen), JPEG/PNG by Rust decoders.
   If SDL3 does not start, the TV's own SDL2, SDL2_ttf and SDL2_image are dlopened instead (the 0.9 drawing; `src/sdl/`).
-- **Data:** DR's API (`https://production-cdn.dr-massive.com/api`, `device=web_browser&lang=da`), port of
+- **Data:** DR's API (`https://api.drtv-platform.dr.dk/api`, `device=web_browser&lang=da&geoLocation=dk`; the old `production(-cdn).dr-massive.com` until 0.11.2, issue #1), port of
   `src/dr/api/*.ts`. HTTP via `src/net.rs` (rustls). Persistent state: a JSON file in the app's data dir
   (the web app's versioned localStorage keys).
 - 1920x1080 logical canvas.
@@ -40,7 +40,7 @@ test (`docs/tv-test.md`) confirms it:
 
 ### Core / shell
 - [x] App launch, window, fonts, remote keys, Back exits (0.1)
-- [x] Live channels from DR's list 155156, zap CH+/CH−/arrows/digits (0.3)
+- [x] Live channels from DR's list `/liste/drs-kanaler-x37bp` (155156 on the old backend), zap CH+/CH−/arrows/digits (0.3)
 - [x] View stack + focus model (rows of tiles, menu), `push/popView/back` like `main.ts` (0.4.0, e368c6f; pending TV test)
 - [x] Theme (`dr/ui/theme.ts`): colours, sizes, tile/row layout (`dr/ui/tile.ts`, `dr/ui/row.ts`) (b5ac009; pending TV test)
 - [x] Image loading + cache (tile artwork), async with placeholders (80e87ee, b5ac009; pending TV test)

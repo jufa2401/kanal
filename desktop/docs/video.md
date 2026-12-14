@@ -47,7 +47,7 @@ frames to the compositor (CoreAnimation, or the Wayland compositor) directly.
 
 ## Measurements: macOS, Mac mini M1 (8 GB), macOS 27.2.1
 
-Setup: release build, DR1 live (`customFields.hlsURL` of list 155156,
+Setup: release build, DR1 live (`customFields.hlsURL` of the list `/liste/drs-kanaler-x37bp`,
 `drlivedr1hls.akamaized.net/.../master.m3u8`, TS segments, H.264 High@4.2 1920x1080 at 50 fps, 8.6 Mbit/s top
 variant). Display: 1920x1080 at 60 Hz. CPU is `top -l 31 -s 2` (60 s, first sample dropped), averaged per
 process, in % of **one** core (the M1 has 8, so 100 % = 1/8 of the machine). The run starts 25 s after launch.

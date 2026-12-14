@@ -133,6 +133,9 @@ pub struct App {
     /// kept, the newest wins), so the press pays neither the playback info nor the playlists
     start_rest: StartRest,
     start_job: Pending<()>,
+    /// A finished live event's recording, its page being looked up (DR gives its path, not its item: the new backend
+    /// knows items by UUID); it plays when found
+    recording: Pending<Option<Item>>,
     /// OK held on a tile: its text and actions (main.ts `panel`), and the list actions its buttons do
     panel: InfoPanel<HoldAction>,
     hold_actions: ListActions,
@@ -189,6 +192,7 @@ impl App {
             ahead: Pending::none(),
             start_rest: StartRest::default(),
             start_job: Pending::none(),
+            recording: Pending::none(),
             panel: InfoPanel::default(),
             hold_actions: ListActions::default(),
             events: services.account.subscribe(),
@@ -782,16 +786,9 @@ impl App {
                     None => self.show_toast(&format!("\"{}\" sendes nu, men kanalen findes ikke i listen over live-kanaler.", item.title)),
                 }
             } else if now >= e.end && !e.vod_id.is_empty() {
-                // Over: the recording
-                let vod = Item {
-                    id: e.vod_id.clone(),
-                    kind: "program".into(),
-                    title: item.title.clone(),
-                    description: item.description.clone(),
-                    images: item.images.clone(),
-                    ..Default::default()
-                };
-                self.play(env, Box::new(VodPlayerView::new(vod, Vec::new())));
+                // Over: the recording, by its page (`vod_id` is the recording's path)
+                let path = e.vod_id.clone();
+                self.recording = env.jobs.run(move |net: &Net| catalog::item_at(net, &path));
             } else if now >= e.end {
                 self.show_toast(&format!("\"{}\" er slut, og DR har ikke lagt den ud endnu.", item.title));
             } else {
@@ -957,6 +954,15 @@ impl App {
             }
         }
         let _ = self.start_job.poll();
+        match self.recording.poll() {
+            Some(Ok(Some(item))) => self.play(env, Box::new(VodPlayerView::new(item, Vec::new()))),
+            Some(Ok(None)) => self.show_toast("Optagelsen findes ikke hos DR."),
+            Some(Err(e)) => {
+                crate::log(&format!("recording: {e}"));
+                self.show_toast("Kunne ikke hente optagelsen.");
+            }
+            None => {}
+        }
         if let Some(Ok(Some(url))) = self.ahead.poll() {
             let available = prefetch::memory_available_kb();
             if prefetch::memory_ok(available) {

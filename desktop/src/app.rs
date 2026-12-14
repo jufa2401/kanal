@@ -117,6 +117,9 @@ pub struct KanalApp {
     panel: Option<PanelState>,
     /// Min liste changes DR is answering, and a press waiting to be long enough
     list_jobs: Vec<Pending<String>>,
+    /// A finished live event's recording, its page being looked up (DR gives its path, not its item: the new backend
+    /// knows items by UUID); it plays when found
+    recording: Pending<Option<Item>>,
     press: Option<(usize, usize, u64)>,
     /// A long press opened a panel: the click that ends it is not a click
     suppress_click: bool,
@@ -197,6 +200,7 @@ impl KanalApp {
             drag_armed: false,
             panel: None,
             list_jobs: Vec::new(),
+            recording: Pending::none(),
             press: None,
             suppress_click: false,
             prefetch: PrefetchSoon::default(),
@@ -375,8 +379,9 @@ impl KanalApp {
                     None => self.show_toast(&format!("\"{}\" sendes nu, men kanalen findes ikke i listen over live-kanaler.", item.title)),
                 }
             } else if now >= e.end && !e.vod_id.is_empty() {
-                let vod = Item { id: e.vod_id.clone(), kind: "program".into(), title: item.title.clone(), description: item.description.clone(), images: item.images.clone(), ..Default::default() };
-                return vec![Action::PlayVod { item: vod, playlist: Vec::new(), from: None }];
+                // Over: the recording, by its page (`vod_id` is the recording's path)
+                let path = e.vod_id.clone();
+                self.recording = self.jobs.run(move |net: &Net| catalog::item_at(net, &path));
             } else if now >= e.end {
                 self.show_toast(&format!("\"{}\" er slut, og DR har ikke lagt den ud endnu.", item.title));
             } else {
@@ -605,6 +610,15 @@ impl KanalApp {
             changed = true;
         }
         self.startup_actions(&mut actions);
+        match self.recording.poll() {
+            Some(Ok(Some(item))) => actions.push(Action::PlayVod { item, playlist: Vec::new(), from: None }),
+            Some(Ok(None)) => self.show_toast("Optagelsen findes ikke hos DR."),
+            Some(Err(e)) => {
+                eprintln!("kanal: recording: {e}");
+                self.show_toast("Kunne ikke hente optagelsen.");
+            }
+            None => {}
+        }
         if !actions.is_empty() {
             self.act(actions, window, cx);
         }

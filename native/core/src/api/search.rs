@@ -11,7 +11,8 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
 use std::time::Instant;
 
-pub const API: &str = "https://production-cdn.dr-massive.com/api";
+/// DR's new backend (the same host as `catalog::API`)
+pub const API: &str = "https://api.drtv-platform.dr.dk/api";
 /// Items in a DR list page, and the most search results asked for per group
 pub const LIST_SIZE: usize = 24;
 /// How long an answer is kept
@@ -31,7 +32,7 @@ pub struct LiveEvent {
     pub start: Option<i64>,
     pub end: Option<i64>,
     pub channel_id: String,
-    /// The recording once it is over ("" = none)
+    /// The recording once it is over ("" = none): its page path (`/se/...`), not an id (`catalog::LiveEvent::vod_id`)
     pub vod_id: String,
 }
 
@@ -174,13 +175,8 @@ pub fn to_item(raw: &Value) -> SearchItem {
     }
     let (start, end) = (text(raw, "eventStartDate"), text(raw, "eventEndDate"));
     if kind == "event" && !start.is_empty() && !end.is_empty() {
-        let vod = text(raw, "vodItemWatchPath");
-        let vod_id = vod
-            .rsplit_once('_')
-            .map(|(_, n)| n)
-            .filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-            .unwrap_or("")
-            .to_string();
+        // The recording by its page path (DR's ids are UUIDs; the event names its recording only by path)
+        let vod_id = super::catalog::recording_path(raw);
         item.event = Some(LiveEvent {
             start: parse_iso_ms(&start),
             end: parse_iso_ms(&end),
@@ -221,9 +217,10 @@ pub use super::http::url_encode as encode_uri_component;
 pub fn search_url(term: &str, session: &str, logged_in: bool) -> String {
     format!(
         "{API}/v2/search?term={}&sessionId={session}&include=tv%2Cmovies&group=true&max_results={LIST_SIZE}\
-         &device=web_browser&lang=da&sub={}",
+         &device=web_browser&lang=da&geoLocation=dk&sub={}",
         encode_uri_component(term),
-        if logged_in { "Registered&segments=drtv%2Coptedin" } else { "Anonymous&segments=drtv%2Coptedout" }
+        // (Logged out the new backend wants Anonymous2: it refuses Anonymous)
+        if logged_in { "Registered&segments=drtv%2Coptedin" } else { "Anonymous2&segments=drtv%2Coptedout" }
     )
 }
 
@@ -384,20 +381,20 @@ mod tests {
 
     const BODY: &str = r#"{
       "series": {"items": [
-        {"id": "123", "type": "show", "title": "Testserie", "path": "/testserie_123",
+        {"id": "a1b2c3d4-0000-4000-8000-000000000123", "type": "show", "title": "Testserie", "path": "/testserie_123",
          "contextualTitle": "4 sæsoner", "shortDescription": "Familiekrønike",
          "images": {"tile": "t.jpg", "poster": "p.jpg"}, "releaseYear": 1978}
       ]},
       "movies": {"items": [
-        {"id": 456, "type": "movie", "title": "Testfilm", "duration": 9000.5,
+        {"id": "a1b2c3d4-0000-4000-8000-000000000456", "type": "movie", "title": "Testfilm", "duration": 9000.5,
          "customFields": {"ExtraDetails": "Drama"}, "description": "LinkItem"}
       ]},
       "playable": {"items": [
-        {"id": "789", "type": "episode", "title": "Afsnit 1", "showId": 123, "episodeNumber": 1, "seasonNumber": 2,
+        {"id": "a1b2c3d4-0000-4000-8000-000000000789", "type": "episode", "title": "Afsnit 1", "showId": "a1b2c3d4-0000-4000-8000-000000000123", "episodeNumber": 1, "seasonNumber": 2,
          "watchPath": "/se/testserie_789", "path": "/saeson/testserie_5/afsnit-1"},
         {"id": "e1", "type": "event", "title": "Håndbold", "eventStartDate": "2026-12-03T20:00:00Z",
          "eventEndDate": "2026-12-03T22:00:00+01:00", "vodItemWatchPath": "/se/x_555",
-         "customFields": {"ChannelId": 20875}}
+         "customFields": {"ChannelId": "4b2f55f1-0a85-469a-b751-81617f455938"}}
       ]}
     }"#;
 
@@ -406,7 +403,7 @@ mod tests {
         let r = parse_search(BODY).unwrap();
         assert_eq!((r.series.len(), r.movies.len(), r.playable.len()), (1, 1, 2));
         let s = &r.series[0];
-        assert_eq!(s.id, "123");
+        assert_eq!(s.id, "a1b2c3d4-0000-4000-8000-000000000123");
         assert_eq!(s.kind, "show");
         assert_eq!(s.subtitle, "4 sæsoner");
         assert_eq!(s.description, "Familiekrønike");
@@ -414,20 +411,20 @@ mod tests {
         assert_eq!(s.year, 1978);
         assert!(s.listable() && s.opens_detail());
         let m = &r.movies[0];
-        assert_eq!(m.id, "456");
+        assert_eq!(m.id, "a1b2c3d4-0000-4000-8000-000000000456");
         assert_eq!(m.subtitle, "Drama");
         assert_eq!(m.description, "", "DR's placeholder text is not a description");
         assert_eq!(m.duration, 9000.5);
         let e = &r.playable[0];
-        assert_eq!(e.show_id.as_deref(), Some("123"));
-        assert_eq!(e.list_id(), "123");
+        assert_eq!(e.show_id.as_deref(), Some("a1b2c3d4-0000-4000-8000-000000000123"));
+        assert_eq!(e.list_id(), "a1b2c3d4-0000-4000-8000-000000000123");
         assert_eq!((e.episode_number, e.season_number), (1, 2));
         assert_eq!(e.watch_path, "/se/testserie_789");
         let ev = r.playable[1].event.as_ref().unwrap();
         assert_eq!(ev.start, Some(1_796_328_000_000));
         assert_eq!(ev.end, Some(1_796_328_000_000 + 60 * 60 * 1000), "22:00+01:00 is 21:00Z");
-        assert_eq!(ev.channel_id, "20875");
-        assert_eq!(ev.vod_id, "555");
+        assert_eq!(ev.channel_id, "4b2f55f1-0a85-469a-b751-81617f455938");
+        assert_eq!(ev.vod_id, "/se/x_555", "the recording's path: the number is no id on the new backend");
         assert!(!r.playable[1].listable());
     }
 
@@ -471,9 +468,9 @@ mod tests {
     fn search_url_shape() {
         assert_eq!(
             search_url("testord", "kanal-x-y", false),
-            "https://production-cdn.dr-massive.com/api/v2/search?term=testord&sessionId=kanal-x-y\
-             &include=tv%2Cmovies&group=true&max_results=24&device=web_browser&lang=da\
-             &sub=Anonymous&segments=drtv%2Coptedout"
+            "https://api.drtv-platform.dr.dk/api/v2/search?term=testord&sessionId=kanal-x-y\
+             &include=tv%2Cmovies&group=true&max_results=24&device=web_browser&lang=da&geoLocation=dk\
+             &sub=Anonymous2&segments=drtv%2Coptedout"
         );
         assert!(search_url("ab", "s", true).ends_with("&sub=Registered&segments=drtv%2Coptedin"));
     }

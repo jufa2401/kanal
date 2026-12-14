@@ -4,7 +4,7 @@ expression: items
 ---
 [
     Item {
-        id: "900007",
+        id: "00000000-0000-4000-8000-000000900007",
         kind: "season",
         title: "Testserie 2",
         subtitle: "Dokumentar | SÆSON 1",
@@ -16,18 +16,18 @@ expression: items
         season_number: 1,
         year: 2026,
         images: Images {
-            tile: "https://images.example.invalid/api/ResizeImage/$value?Format='png'&Quality=85&EntityType='Item'&EntityId='900007'&Width=1920&Height=1080&ImageId='90000032'",
-            poster: "https://images.example.invalid/api/ResizeImage/$value?Format='png'&Quality=85&EntityType='Item'&EntityId='900007'&Width=1080&Height=1620&ImageId='90000031'",
-            wallpaper: "https://images.example.invalid/api/ResizeImage/$value?Format='png'&Quality=85&EntityType='Item'&EntityId='900007'&Width=1920&Height=1080&ImageId='90000030'",
+            tile: "https://images.example.invalid/v1/dataservice/ResizeImage/$value?ResizeAction='fill'&HorizontalAlignment='center'&VerticalAlignment='top'&Source=0&ImageId=%2701TEST00000000000090000032%27&entityId=%2700000000-0000-4000-8000-000000900007%27&entityType=%27Item%27&Width=1920&Height=1080",
+            poster: "https://images.example.invalid/v1/dataservice/ResizeImage/$value?ResizeAction='fill'&HorizontalAlignment='center'&VerticalAlignment='top'&Source=0&ImageId=%2701TEST00000000000090000031%27&entityId=%2700000000-0000-4000-8000-000000900007%27&entityType=%27Item%27&Width=1080&Height=1620",
+            wallpaper: "https://images.example.invalid/v1/dataservice/ResizeImage/$value?ResizeAction='fill'&HorizontalAlignment='center'&VerticalAlignment='top'&Source=0&ImageId=%2701TEST00000000000090000030%27&entityId=%2700000000-0000-4000-8000-000000900007%27&entityType=%27Item%27&Width=1920&Height=1080",
         },
         progress: None,
         show_id: Some(
-            "900008",
+            "00000000-0000-4000-8000-000000900008",
         ),
         event: None,
     },
     Item {
-        id: "900009",
+        id: "00000000-0000-4000-8000-000000900009",
         kind: "season",
         title: "Testserie 3",
         subtitle: "Livsstil | SÆSON 1",
@@ -39,18 +39,18 @@ expression: items
         season_number: 1,
         year: 2026,
         images: Images {
-            tile: "https://images.example.invalid/api/ResizeImage/$value?Format='png'&Quality=85&EntityType='Item'&EntityId='900009'&Width=1920&Height=1080&ImageId='90000035'",
-            poster: "https://images.example.invalid/api/ResizeImage/$value?Format='png'&Quality=85&EntityType='Item'&EntityId='900009'&Width=1440&Height=2160&ImageId='90000034'",
-            wallpaper: "https://images.example.invalid/api/ResizeImage/$value?Format='png'&Quality=85&EntityType='Item'&EntityId='900009'&Width=1920&Height=1080&ImageId='90000033'",
+            tile: "https://images.example.invalid/v1/dataservice/ResizeImage/$value?ResizeAction='fill'&HorizontalAlignment='center'&VerticalAlignment='top'&Source=0&ImageId=%2701TEST00000000000090000035%27&entityId=%2700000000-0000-4000-8000-000000900009%27&entityType=%27Item%27&Width=1920&Height=1080",
+            poster: "https://images.example.invalid/v1/dataservice/ResizeImage/$value?ResizeAction='fill'&HorizontalAlignment='center'&VerticalAlignment='top'&Source=0&ImageId=%2701TEST00000000000090000034%27&entityId=%2700000000-0000-4000-8000-000000900009%27&entityType=%27Item%27&Width=1440&Height=2160",
+            wallpaper: "https://images.example.invalid/v1/dataservice/ResizeImage/$value?ResizeAction='fill'&HorizontalAlignment='center'&VerticalAlignment='top'&Source=0&ImageId=%2701TEST00000000000090000033%27&entityId=%2700000000-0000-4000-8000-000000900009%27&entityType=%27Item%27&Width=1920&Height=1080",
         },
         progress: None,
         show_id: Some(
-            "900010",
+            "00000000-0000-4000-8000-000000900010",
         ),
         event: None,
     },
     Item {
-        id: "900012",
+        id: "00000000-0000-4000-8000-000000900012",
         kind: "link",
         title: "Testkategori 1",
         subtitle: "",
@@ -62,16 +62,16 @@ expression: items
         season_number: 0,
         year: 0,
         images: Images {
-            tile: "https://images.example.invalid/api/ResizeImage/$value?Format='png'&Quality=85&EntityType='Item'&EntityId='900012'&Width=2533&Height=1424&ImageId='90000037'",
+            tile: "https://images.example.invalid/v1/dataservice/ResizeImage/$value?ResizeAction='fill'&HorizontalAlignment='center'&VerticalAlignment='top'&Source=0&ImageId=%2701TEST00000000000090000037%27&entityId=%2700000000-0000-4000-8000-000000900012%27&entityType=%27Item%27&Width=2533&Height=1424",
             poster: "",
-            wallpaper: "https://images.example.invalid/api/ResizeImage/$value?Format='png'&Quality=85&EntityType='Item'&EntityId='900012'&Width=2533&Height=1424&ImageId='90000038'",
+            wallpaper: "https://images.example.invalid/v1/dataservice/ResizeImage/$value?ResizeAction='fill'&HorizontalAlignment='center'&VerticalAlignment='top'&Source=0&ImageId=%2701TEST00000000000090000038%27&entityId=%2700000000-0000-4000-8000-000000900012%27&entityType=%27Item%27&Width=2533&Height=1424",
         },
         progress: None,
         show_id: None,
         event: None,
     },
     Item {
-        id: "900013",
+        id: "00000000-0000-4000-8000-000000900013",
         kind: "link",
         title: "Testkategori 2",
         subtitle: "",
@@ -83,9 +83,9 @@ expression: items
         season_number: 0,
         year: 0,
         images: Images {
-            tile: "https://images.example.invalid/api/ResizeImage/$value?Format='png'&Quality=85&EntityType='Item'&EntityId='900013'&Width=1920&Height=1080&ImageId='90000041'",
+            tile: "https://images.example.invalid/v1/dataservice/ResizeImage/$value?ResizeAction='fill'&HorizontalAlignment='center'&VerticalAlignment='top'&Source=0&ImageId=%2701TEST00000000000090000041%27&entityId=%2700000000-0000-4000-8000-000000900013%27&entityType=%27Item%27&Width=1920&Height=1080",
             poster: "",
-            wallpaper: "https://images.example.invalid/api/ResizeImage/$value?Format='png'&Quality=85&EntityType='Item'&EntityId='900013'&Width=1920&Height=1080&ImageId='90000040'",
+            wallpaper: "https://images.example.invalid/v1/dataservice/ResizeImage/$value?ResizeAction='fill'&HorizontalAlignment='center'&VerticalAlignment='top'&Source=0&ImageId=%2701TEST00000000000090000040%27&entityId=%2700000000-0000-4000-8000-000000900013%27&entityType=%27Item%27&Width=1920&Height=1080",
         },
         progress: None,
         show_id: None,

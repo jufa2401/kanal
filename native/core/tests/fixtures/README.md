@@ -8,6 +8,11 @@ parsers read or the app talks to DR with: field names and nesting, `type` / `tem
 (DR1, DR2, the event channels), dates and durations, the `ResizeImage` query layout, HLS tags and bandwidths, the
 `LinkItem` placeholder. The snapshots in `../snapshots/` are what the parsers make of them.
 
+The catalogue and search fixtures (`page_*.json`, `next.json`, `search.json`) have the shape of DR's new backend
+(`api.drtv-platform.dr.dk`): UUID ids (made up as `00000000-0000-4000-8000-<the old made-up number>`; paths still end
+in the number, as DR's do), `shain-api`-style image addresses (`ResizeAction` first, `ImageId`/`entityId` quoted as
+`%27`, no `Format`), and a list sent without its items as page 1 with a `next` to page 2 (none for a one-page list).
+
 | file | stands for | parser |
 |---|---|---|
 | `page_home.json`, `page_series.json`, `page_episode.json` | `/page?path=…` (home, a series, an episode) | `api::catalog::to_page` |

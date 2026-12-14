@@ -4,7 +4,7 @@ expression: "catalog::parse_next(&fixture(\"next.json\"))"
 ---
 Some(
     Item {
-        id: "900002",
+        id: "00000000-0000-4000-8000-000000900002",
         kind: "episode",
         title: "Testserie 1: Testafsnit 2",
         subtitle: "Testafsnit 2",
@@ -16,15 +16,15 @@ Some(
         season_number: 0,
         year: 2026,
         images: Images {
-            tile: "https://images.example.invalid/api/ResizeImage/$value?Format='png'&Quality=85&EntityType='Item'&EntityId='900002'&Width=3000&Height=1688&ImageId='90000018'",
-            poster: "https://images.example.invalid/api/ResizeImage/$value?Format='png'&Quality=85&EntityType='Item'&EntityId='900002'&Width=1440&Height=2160&ImageId='90000017'",
-            wallpaper: "https://images.example.invalid/api/ResizeImage/$value?Format='png'&Quality=85&EntityType='Item'&EntityId='900002'&Width=3000&Height=1688&ImageId='90000016'",
+            tile: "https://images.example.invalid/v1/dataservice/ResizeImage/$value?ResizeAction='fill'&HorizontalAlignment='center'&VerticalAlignment='top'&Source=0&ImageId=%2701TEST00000000000090000018%27&entityId=%2700000000-0000-4000-8000-000000900002%27&entityType=%27Item%27&Width=3000&Height=1688",
+            poster: "https://images.example.invalid/v1/dataservice/ResizeImage/$value?ResizeAction='fill'&HorizontalAlignment='center'&VerticalAlignment='top'&Source=0&ImageId=%2701TEST00000000000090000017%27&entityId=%2700000000-0000-4000-8000-000000900002%27&entityType=%27Item%27&Width=1440&Height=2160",
+            wallpaper: "https://images.example.invalid/v1/dataservice/ResizeImage/$value?ResizeAction='fill'&HorizontalAlignment='center'&VerticalAlignment='top'&Source=0&ImageId=%2701TEST00000000000090000016%27&entityId=%2700000000-0000-4000-8000-000000900002%27&entityType=%27Item%27&Width=3000&Height=1688",
         },
         list: None,
         progress: 0.0,
         seen: false,
         badge: "",
-        show_id: "9001",
+        show_id: "00000000-0000-4000-8000-000000009001",
         event: None,
     },
 )

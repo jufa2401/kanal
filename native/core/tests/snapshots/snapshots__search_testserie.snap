@@ -5,7 +5,7 @@ expression: "search::parse_search(&fixture(\"search.json\")).unwrap()"
 SearchResult {
     series: [
         SearchItem {
-            id: "900022",
+            id: "00000000-0000-4000-8000-000000900022",
             kind: "show",
             title: "Testserie 4",
             subtitle: "Fiktionsserie | 1 SÆSON",
@@ -25,7 +25,7 @@ SearchResult {
             event: None,
         },
         SearchItem {
-            id: "900023",
+            id: "00000000-0000-4000-8000-000000900023",
             kind: "show",
             title: "Testserie 5",
             subtitle: "Dokumentar | 1 SÆSON",
@@ -48,7 +48,7 @@ SearchResult {
     movies: [],
     playable: [
         SearchItem {
-            id: "900024",
+            id: "00000000-0000-4000-8000-000000900024",
             kind: "program",
             title: "Testprogram 4",
             subtitle: "Underholdning | 1T 26M",
@@ -68,7 +68,7 @@ SearchResult {
             event: None,
         },
         SearchItem {
-            id: "900025",
+            id: "00000000-0000-4000-8000-000000900025",
             kind: "episode",
             title: "Testserie 6: Testafsnit 13",
             subtitle: "1. Testafsnit 13",
@@ -85,7 +85,7 @@ SearchResult {
                 wallpaper: "https://images.example.invalid/api/ResizeImage/$value?Format='jpg'&Quality=85&ImageId='90000071'&EntityType='Item'&EntityId='900025'&Width=1920&Height=1080",
             },
             show_id: Some(
-                "900027",
+                "00000000-0000-4000-8000-000000900027",
             ),
             event: None,
         },

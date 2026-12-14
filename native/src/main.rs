@@ -10,7 +10,7 @@
 
 // The platform-independent code is the `kanal-core` crate; these re-exports keep `crate::api::...` and friends
 // as the paths the TV app's modules use
-pub use kanal_core::{api, danish_time, hls, hlsproxy, jobs, live, livewatch, marking, mylist, net, osk, playstate, prefetch, qr, scrub, series, session, settings, starttiming, subtitles, thumbs, vod};
+pub use kanal_core::{api, danish_time, hls, hlsproxy, jobs, live, livewatch, marking, mylist, net, osk, playstate, prefetch, qr, scrub, series, session, settings, skip, starttiming, subtitles, thumbs, vod};
 
 mod app;
 mod datadir;

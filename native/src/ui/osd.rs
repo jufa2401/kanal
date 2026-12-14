@@ -4,7 +4,7 @@
 //! quality, e.g. "1080p · 50 fps") and a message line for problems. It hides after a few seconds unless the player
 //! wants it to stay (`OsdTimer::tick`'s `stay`).
 
-use super::gfx::{rect, rgba, white};
+use super::gfx::{Gfx, rect, rgba, white};
 use super::theme::*;
 use super::view::Ctx;
 use super::widgets::draw_bar;
@@ -85,9 +85,10 @@ pub struct OsdContent {
     pub scrubbing: bool,
 }
 
-const PAD_X: i32 = 84;
+/// The bar's side and bottom padding (the players line things up with it, e.g. the skip button)
+pub const PAD_X: i32 = 84;
 const PAD_TOP: i32 = 180;
-const PAD_BOTTOM: i32 = 66;
+pub const PAD_BOTTOM: i32 = 66;
 const HEAD_H: i32 = 66;
 const TITLE_GAP: i32 = 18;
 const TITLE_H: i32 = 62;
@@ -145,8 +146,18 @@ pub fn layout(text_lines: usize, message: bool) -> OsdLayout {
     OsdLayout { top, head_y, title_y, time_y, text_y, line_y, message_y }
 }
 
+/// The description's lines as the bar shows them (none unless asked for)
+fn description_lines(gfx: &mut Gfx, c: &OsdContent) -> Vec<String> {
+    if c.show_description && !c.scrubbing && !c.description.is_empty() { gfx.wrap(F_OSD_TEXT, &c.description, TEXT_W, TEXT_LINES) } else { Vec::new() }
+}
+
+/// The layout the bar draws with for this content (the players place things over it)
+pub fn layout_for(gfx: &mut Gfx, c: &OsdContent) -> OsdLayout {
+    layout(description_lines(gfx, c).len(), !c.message.is_empty())
+}
+
 pub fn draw(ctx: &mut Ctx, c: &OsdContent) {
-    let lines = if c.show_description && !c.scrubbing && !c.description.is_empty() { ctx.gfx.wrap(F_OSD_TEXT, &c.description, TEXT_W, TEXT_LINES) } else { Vec::new() };
+    let lines = description_lines(ctx.gfx, c);
     let l = layout(lines.len(), !c.message.is_empty());
     ctx.gfx.gradient_v(rect(0, l.top, W, H - l.top), rgba(0, 0, 0, 255), 0.0, 0.85);
     let mut label_x = PAD_X;

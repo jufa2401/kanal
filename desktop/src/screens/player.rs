@@ -6,6 +6,10 @@
 //! loads at the resume position. A stream that fails makes way for the next one (HLS, MP4, archive); none left:
 //! "Programmet kan ikke afspilles lige nu". The position goes to the resume store every 30 s, on pause and on
 //! leaving (and to DR with a login); at the end the next episode counts down from 10, or DR's suggestion shows.
+//! DR's time codes (`kanal_core::skip`): in the summary or the intro a "Spring resumé over" / "Spring intro over" button
+//! shows bottom right for its first ten seconds (and again while the bar shows); a click, Enter while it shows or S
+//! skips to the segment's end. When the end credits begin the next episode counts down already (Esc stops it and the
+//! credits play on).
 //! Not ported: the TV's stall watch and hold-paused-after-Back (AVPlayer buffers and recovers on its own).
 //!
 //! Keys: Space/Enter pause and play, Left/Right scrub (`scrub.rs`, native/docs/scrubbing.md: the picture holds, the
@@ -26,6 +30,7 @@ use kanal_core::api::playback::{self, Access, Encryption, Failure, Http, Playbac
 use kanal_core::jobs::Pending;
 use kanal_core::playstate;
 use kanal_core::series;
+use kanal_core::skip::{self, Offer, SkipWatch};
 use kanal_core::subtitles::SubtitleTrack;
 use kanal_core::vod::{self, Reporter, Watched};
 use gpui_kit::prelude::*;
@@ -212,12 +217,13 @@ impl Menu {
 }
 
 // Click targets: row 0 the picture, row 1 the menu's lines, row 2 the top buttons, row 3 the end card (4 and 5: the
-// shelf's), row 6 the question about Cisco's OpenH264 (`crate::codec`)
+// shelf's), row 6 the question about Cisco's OpenH264 (`crate::codec`), row 7 the skip button
 const HIT_PICTURE: usize = 0;
 const HIT_MENU: usize = 1;
 const HIT_TOP: usize = 2;
 const HIT_CARD: usize = 3;
 const HIT_CODEC: usize = 6;
+const HIT_SKIP: usize = 7;
 
 pub struct VodScreen {
     item: Item,
@@ -256,6 +262,11 @@ pub struct VodScreen {
     suggesting: bool,
     countdown: Countdown,
     ended_handled: bool,
+    /// The next episode was offered when the end credits began (again only once the picture went back before them)
+    credits_offered: bool,
+    skip_watch: SkipWatch,
+    /// The intro or summary on offer to skip (S skips it; the button and Enter only while `shown`)
+    skip: Option<Offer>,
     problem: String,
     retryable: bool,
     reporter: Reporter,
@@ -319,6 +330,9 @@ impl VodScreen {
             suggesting: false,
             countdown: Countdown::default(),
             ended_handled: false,
+            credits_offered: false,
+            skip_watch: SkipWatch::default(),
+            skip: None,
             problem: String::new(),
             retryable: false,
             reporter: Reporter::new(),
@@ -369,6 +383,9 @@ impl VodScreen {
         self.suggesting = false;
         self.countdown.stop();
         self.ended_handled = false;
+        self.credits_offered = false;
+        self.skip_watch.reset();
+        self.skip = None;
         self.scrub.title(None);
         self.menu = None;
         self.shelf.close();
@@ -661,7 +678,10 @@ impl VodScreen {
         self.menu = None;
         self.shelf.close();
         if self.next.is_some() {
-            self.countdown.start(env.mono_ms);
+            // (Counting since the credits began: it counts on)
+            if !self.countdown.active() {
+                self.countdown.start(env.mono_ms);
+            }
         } else {
             self.suggesting = self.suggestion.is_some();
         }
@@ -671,6 +691,70 @@ impl VodScreen {
     fn hide_end_card(&mut self) {
         self.countdown.stop();
         self.suggesting = false;
+    }
+
+    /// The skip offer and the credits' offer of the next episode, from DR's time codes at the playing position
+    fn follow_time_codes(&mut self, env: &mut Env) {
+        let now = env.mono_ms;
+        let playing_on = self.sent && self.running && self.problem.is_empty() && !self.ended;
+        let offer = if playing_on { self.skip_watch.update(self.playback.as_ref(), self.pos, self.dur, self.osd_shown(now)) } else { None };
+        // Not over the menu, the shelf, a scrub or the end card
+        let busy = self.scrub.active() || self.scrub.dragging() || self.menu.is_some() || self.shelf.open || self.countdown.active() || self.suggesting;
+        self.skip = offer.filter(|_| !busy);
+        let Some(pb) = self.playback.as_ref().filter(|_| playing_on) else { return };
+        if !skip::in_credits(pb, self.pos, self.dur) {
+            self.credits_offered = false;
+        } else if !self.credits_offered && self.next.is_some() && !busy {
+            // The end credits began: the next episode counts down now rather than when the title ends
+            self.credits_offered = true;
+            self.countdown.start(now);
+            self.show_osd(env, false);
+        }
+    }
+
+    /// The skip button while it shows
+    fn skip_shown(&self) -> Option<Offer> {
+        self.skip.filter(|o| o.shown)
+    }
+
+    /// To the end of the intro or summary, playing
+    fn skip_segment(&mut self, env: &mut Env, offer: Offer) {
+        eprintln!("kanal: vod {}: {}", self.item.id, offer.label());
+        self.skip_watch.skipped();
+        self.skip = None;
+        self.seek_to_s(env, offer.target, Seek::Exact);
+        if self.paused
+            && let Some(p) = env.video.p()
+        {
+            p.play();
+        }
+    }
+
+    fn render_skip(&self, ui: &mut Ui, bar_shown: bool) -> Option<AnyElement> {
+        let offer = self.skip_shown()?;
+        // The key that skips, as a key cap after the label
+        let cap = div().px(px(6.0)).rounded(px(4.0)).border_1().border_color(theme::black(0.45)).text_size(px(13.0)).text_color(theme::black(0.6)).child("S");
+        Some(
+            ui.hit("vod-skip", HIT_SKIP, 0)
+                .occlude()
+                .absolute()
+                .right(theme::PAD)
+                .bottom(px(if bar_shown { 170.0 } else { 60.0 }))
+                .px(px(20.0))
+                .h(px(44.0))
+                .flex()
+                .items_center()
+                .gap(px(10.0))
+                .rounded(px(22.0))
+                .bg(theme::white(0.92))
+                .text_color(theme::black(1.0))
+                .text_size(px(17.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .hover(|d| d.bg(theme::white(1.0)))
+                .child(offer.label())
+                .child(cap)
+                .into_any_element(),
+        )
     }
 
     fn play_next(&mut self, env: &mut Env) {
@@ -1107,6 +1191,7 @@ impl Screen for VodScreen {
             self.commit_scrub(env, true);
         }
         let scrub_changed = self.scrub.update(env.jobs);
+        self.follow_time_codes(env);
         if let Count::Play = self.countdown.tick(now) {
             self.play_next(env);
         }
@@ -1115,7 +1200,7 @@ impl Screen for VodScreen {
         self.sub_text = text;
         self.osd_visible = self.osd_shown(now);
         let sig = format!(
-            "{}|{}|{}|{}|{:.0}|{:.0}|{}|{}|{}|{:?}|{}|{}|{}|{}|{:?}|{}",
+            "{}|{}|{}|{}|{:.0}|{:.0}|{}|{}|{}|{:?}|{}|{}|{}|{}|{:?}|{}|{:?}",
             self.shelf.sig(),
             self.where_line,
             self.osd_shown(now),
@@ -1131,7 +1216,8 @@ impl Screen for VodScreen {
             self.quality,
             self.menu.as_ref().map(|m| m.focus).unwrap_or(999),
             self.scrub.sig(),
-            self.codec_ask && crate::codec::should_ask()
+            self.codec_ask && crate::codec::should_ask(),
+            self.skip_shown().map(|o| o.label())
         );
         let changed = sig != self.seen || shelf_changed || scrub_changed;
         self.seen = sig;
@@ -1171,6 +1257,8 @@ impl Screen for VodScreen {
             ShelfKey::Unused => {}
         }
         match key {
+            // The skip button shows: Enter presses it (Space still pauses)
+            Key::Enter if let Some(offer) = self.skip_shown() => self.skip_segment(env, offer),
             Key::Enter | Key::Space => self.toggle(env),
             Key::Left => self.seek_key(env, -1),
             Key::Right => self.seek_key(env, 1),
@@ -1185,9 +1273,24 @@ impl Screen for VodScreen {
                 }
             }
             Key::Down => self.open_menu(env),
+            // Counting down over the credits while the title plays: Esc stops the countdown, the credits play on
+            Key::Back | Key::Delete if self.countdown.active() && !self.ended => {
+                self.hide_end_card();
+                self.show_osd(env, false);
+            }
             // Back: the app pops the screen (hide reports the position)
             Key::Back | Key::Delete => return false,
         }
+        true
+    }
+
+    /// S: skips the intro or summary, the button showing or not
+    fn typed(&mut self, text: &str, env: &mut Env) -> bool {
+        if !text.eq_ignore_ascii_case("s") {
+            return false;
+        }
+        let Some(offer) = self.skip else { return false };
+        self.skip_segment(env, offer);
         true
     }
 
@@ -1222,6 +1325,11 @@ impl Screen for VodScreen {
                 }
             }
             HIT_CARD => self.toggle(env),
+            HIT_SKIP => {
+                if let Some(offer) = self.skip {
+                    self.skip_segment(env, offer);
+                }
+            }
             HIT_CODEC => self.answer_codec(col == 0),
             shelf::HIT_TABS => self.shelf.click_tab(col, env.mono_ms),
             shelf::HIT_TILES => {
@@ -1341,7 +1449,9 @@ impl Screen for VodScreen {
         let line = if self.scrub.active() {
             "Enter: afspil herfra  ·  Esc: fortryd".to_string()
         } else if !self.problem.is_empty() || self.running {
-            keys_line((!self.problem.is_empty()).then_some(self.retryable), self.countdown.active(), self.suggesting, self.ended, self.paused, self.shelf.has_episodes(), self.shelf.open).to_string()
+            let keys = keys_line((!self.problem.is_empty()).then_some(self.retryable), self.countdown.active(), self.suggesting, self.ended, self.paused, self.shelf.has_episodes(), self.shelf.open);
+            // (The skip button shows only while the title plays on: the line is the playing or paused one)
+            if self.skip_shown().is_some() { format!("Enter: spring over  ·  {keys}") } else { keys.to_string() }
         } else {
             "Henter …".to_string()
         };
@@ -1352,6 +1462,11 @@ impl Screen for VodScreen {
             && let Some(card) = self.render_end_card(ui)
         {
             root = root.child(card);
+        }
+        if !self.shelf.open
+            && let Some(button) = self.render_skip(ui, shown)
+        {
+            root = root.child(button);
         }
         if shown {
             let back = ui.hit("vod-back", HIT_TOP, 0).occlude().px(px(16.0)).h(px(36.0)).flex().items_center().rounded(px(18.0)).bg(theme::black(0.5)).text_size(px(16.0)).hover(|d| d.bg(theme::white(0.25))).child("‹ Tilbage");
@@ -1476,6 +1591,7 @@ mod tests {
     use crate::screens::scrub::BarMouse;
     use crate::screens::{Env, Live, Screen, Video};
     use kanal_core::api::catalog::Item;
+    use kanal_core::api::playback::Playback;
     use kanal_core::jobs::Jobs;
     use kanal_core::net::Net;
     use kanal_core::vod::Watched;
@@ -1662,6 +1778,82 @@ mod tests {
         let (mut idle, _, _) = playing();
         idle.sent = false;
         assert_eq!(idle.now_playing(env.live, 0), None);
+    }
+
+    #[test]
+    fn the_skip_button_seeks_to_the_end_of_the_intro_and_space_still_pauses() {
+        let jobs = Jobs::new(Net::new(), 1);
+        let mut live = Live::default();
+        let (mut s, mut video, log) = playing();
+        let mut env = Env { jobs: &jobs, video: &mut video, live: &mut live, actions: Vec::new(), now_ms: 0, mono_ms: 10_000 };
+        // No time codes: nothing on offer, S is not the player's
+        s.update(&mut env);
+        assert_eq!(s.skip, None);
+        assert!(!s.typed("s", &mut env));
+        // In the intro (the player stands at 100 s): the button shows
+        s.playback = Some(Playback { intro: Some((95.0, 150.0)), ..Default::default() });
+        s.update(&mut env);
+        assert_eq!(s.skip_shown().map(|o| (o.label(), o.target)), Some(("Spring intro over", 150.0)));
+        // Space pauses as ever
+        log.borrow_mut().clear();
+        assert!(s.key(Key::Space, &mut env));
+        assert_eq!(log.borrow_mut().drain(..).collect::<Vec<_>>(), vec![PAUSE]);
+        s.paused = false;
+        // Enter skips: one exact seek to the intro's end
+        assert!(s.key(Key::Enter, &mut env));
+        assert_eq!(log.borrow_mut().drain(..).collect::<Vec<_>>(), vec![(150.0, Seek::Exact)]);
+        // The player still says 100 s (the seek not landed yet): the skipped intro stays quiet
+        s.update(&mut env);
+        assert_eq!(s.skip, None);
+        // The menu open: no button over it, Enter is the menu's
+        let (mut s, mut video, log) = playing();
+        let mut env = Env { jobs: &jobs, video: &mut video, live: &mut live, actions: Vec::new(), now_ms: 0, mono_ms: 10_000 };
+        s.playback = Some(Playback { summary: Some((0.0, 120.0)), ..Default::default() });
+        s.key(Key::Down, &mut env);
+        s.update(&mut env);
+        assert_eq!(s.skip, None);
+        s.key(Key::Back, &mut env);
+        s.update(&mut env);
+        assert_eq!(s.skip_shown().map(|o| o.label()), Some("Spring resumé over"));
+        // S, and a click on the button, skip too
+        assert!(s.typed("S", &mut env));
+        assert_eq!(log.borrow_mut().drain(..).collect::<Vec<_>>(), vec![(120.0, Seek::Exact)]);
+        let (mut s, mut video, log) = playing();
+        let mut env = Env { jobs: &jobs, video: &mut video, live: &mut live, actions: Vec::new(), now_ms: 0, mono_ms: 10_000 };
+        s.playback = Some(Playback { summary: Some((0.0, 120.0)), ..Default::default() });
+        s.update(&mut env);
+        s.click(super::HIT_SKIP, 0, false, &mut env);
+        assert_eq!(log.borrow_mut().drain(..).collect::<Vec<_>>(), vec![(120.0, Seek::Exact)]);
+    }
+
+    #[test]
+    fn the_end_credits_start_the_countdown_and_esc_lets_them_play() {
+        let jobs = Jobs::new(Net::new(), 1);
+        let mut live = Live::default();
+        let (mut s, mut video, _) = playing();
+        let mut env = Env { jobs: &jobs, video: &mut video, live: &mut live, actions: Vec::new(), now_ms: 0, mono_ms: 10_000 };
+        // The player stands at 100 s, past the credits' start; no next episode: nothing
+        s.playback = Some(Playback { credits: Some((90.0, 2990.0)), ..Default::default() });
+        s.update(&mut env);
+        assert!(!s.countdown.active());
+        // A next episode: it counts down while the credits play
+        s.next = Some(Item { id: "2".into(), title: "Afsnit 2".into(), kind: "episode".into(), ..Default::default() });
+        s.update(&mut env);
+        assert_eq!(s.countdown.left, Some(10));
+        // Esc stops it without leaving, and it is not offered again in the same credits
+        assert!(s.key(Key::Back, &mut env));
+        assert!(!s.countdown.active());
+        s.update(&mut env);
+        assert!(!s.countdown.active());
+        // Esc again: back as ever
+        assert!(!s.key(Key::Back, &mut env));
+        // Before the credits: nothing
+        let (mut s, mut video, _) = playing();
+        let mut env = Env { jobs: &jobs, video: &mut video, live: &mut live, actions: Vec::new(), now_ms: 0, mono_ms: 10_000 };
+        s.next = Some(Item { id: "2".into(), ..Default::default() });
+        s.playback = Some(Playback { credits: Some((2900.0, 2990.0)), ..Default::default() });
+        s.update(&mut env);
+        assert!(!s.countdown.active());
     }
 
     #[test]

@@ -36,6 +36,7 @@ pub mod scrub;
 pub mod series;
 pub mod session;
 pub mod settings;
+pub mod skip;
 pub mod starttiming;
 pub mod subtitles;
 #[cfg(feature = "thumbs")]

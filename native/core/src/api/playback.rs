@@ -181,11 +181,12 @@ pub struct Playback {
     /// Tegnsprog: with a sign language interpreter
     pub signed: Version,
     pub subtitles: Vec<Subtitle>,
-    /// DR's time codes (seconds from the start, start and end): the intro, for a "skip intro" (not used yet)
+    /// DR's time codes (seconds from the start, start and end): the intro, for the players' "Spring intro over"
+    /// (`skip.rs`)
     pub intro: Option<(f64, f64)>,
-    /// The summary of earlier episodes ("previously on"; not used yet)
+    /// The summary of earlier episodes ("previously on"), for "Spring resumé over" (`skip.rs`)
     pub summary: Option<(f64, f64)>,
-    /// The end credits (DR's "EndCredit"; not used yet)
+    /// The end credits (DR's "EndCredit"): their start is when the players offer the next episode (`skip::in_credits`)
     pub credits: Option<(f64, f64)>,
 }
 

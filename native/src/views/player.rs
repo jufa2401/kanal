@@ -6,6 +6,10 @@
 //! where the user stopped, remembers the position (`playstate`; DR gets it once there is a login), draws DR's WebVTT
 //! subtitles itself, and at the end counts down to the next episode or shows one of DR's suggestions.
 //!
+//! DR's time codes (`skip.rs`): in the summary or the intro a "Spring resumé over" / "Spring intro over" button shows
+//! bottom right for its first ten seconds (and again while the bar shows); OK then skips to the segment's end instead
+//! of pausing. When the end credits begin the next episode counts down already (Back stops it and the credits play on).
+//!
 //! The flow: `begin` fetches the title's streams (a worker), `choose` picks the version for the user's wishes, a
 //! worker prepares the stream (the DRM check of an HLS master, AES-128 through the local decrypting proxy `hlsproxy`, the variant of a live archive), then `Cmd::PlayVod`
 //! goes to the media server and `update` follows its `Status` (position, duration, pause, end, error). A stream that
@@ -27,11 +31,13 @@ use crate::jobs::Pending;
 use crate::media::{Cmd, Status};
 use crate::playstate;
 use crate::series;
+use crate::skip::{self, Offer, SkipWatch};
 use crate::subtitles::{SubtitleTrack, style};
 use crate::ui::gfx::{rect, rgba, white};
 use crate::ui::osd::{self, OsdContent, OsdTimer};
 use crate::ui::pmenu::{Entry, PlayerMenu, PmKey};
 use crate::ui::subs;
+use crate::ui::widgets::{BUTTON_H, button_width, draw_button};
 use crate::ui::theme::*;
 use crate::ui::view::{Action, Ctx, Key, View};
 use crate::views::shelf::{Shelf, ShelfKey};
@@ -232,6 +238,8 @@ struct KeysState {
     counting: bool,
     suggesting: bool,
     ended: bool,
+    /// The skip button shows: OK skips
+    skip: bool,
     paused: bool,
     /// An episode of a season: Up raises the shelf
     episodes: bool,
@@ -251,6 +259,8 @@ fn keys_line(s: &KeysState) -> &'static str {
         "OK: se mere  ·  Back: tilbage"
     } else if s.ended {
         "Slut  ·  OK: se igen  ·  Back: tilbage"
+    } else if s.skip {
+        if s.episodes { "OK: spring over  ·  venstre/højre: spol  ·  op: afsnit  ·  ned: menu" } else { "OK: spring over  ·  venstre/højre: spol  ·  ned: menu" }
     } else if s.paused {
         if s.episodes { "Pause  ·  OK: afspil  ·  op: afsnit  ·  ned: menu" } else { "Pause  ·  OK: afspil  ·  ned: menu" }
     } else if s.episodes {
@@ -263,6 +273,14 @@ fn keys_line(s: &KeysState) -> &'static str {
 /// The bar stays while paused, while a seek is pending, at the end, on a problem and while the menu is open
 fn bar_stays(paused: bool, ended: bool, seeking: bool, counting: bool, suggesting: bool, problem: bool, menu: bool) -> bool {
     paused || ended || seeking || counting || suggesting || problem || menu
+}
+
+/// The skip button's top: over the bar's label while the bar shows (`bar_head`: the label's y), else near the bottom
+fn skip_button_y(bar_head: Option<i32>) -> i32 {
+    match bar_head {
+        Some(head) => head - BUTTON_H - 24,
+        None => H - osd::PAD_BOTTOM - BUTTON_H,
+    }
 }
 
 /// What a stream needs done before it goes to the media server
@@ -365,6 +383,12 @@ pub struct VodPlayerView {
     suggesting: bool,
     countdown: Countdown,
     ended_handled: bool,
+    /// The next episode was offered when the end credits began (again only once the picture went back before them)
+    credits_offered: bool,
+    // Skipping the intro or summary
+    skip_watch: SkipWatch,
+    /// The skip button showing (OK skips)
+    skip: Option<Offer>,
     // Problems and reports
     problem: String,
     retryable: bool,
@@ -462,6 +486,9 @@ impl VodPlayerView {
             suggesting: false,
             countdown: Countdown::default(),
             ended_handled: false,
+            credits_offered: false,
+            skip_watch: SkipWatch::default(),
+            skip: None,
             problem: String::new(),
             retryable: false,
             reporter: Reporter::new(),
@@ -520,6 +547,9 @@ impl VodPlayerView {
         self.suggesting = false;
         self.countdown.stop();
         self.ended_handled = false;
+        self.credits_offered = false;
+        self.skip_watch.reset();
+        self.skip = None;
         // The title Back left a moment ago is still loaded paused: it continues where it stood (vod-player.ts `play`)
         self.timing = Some(StartMarks { lead_ms: crate::starttiming::key_lead_ms(), begun_ms: self.now_ms, command_ms: None, prepared: crate::prefetch::prepared().ready(&id) });
         self.continuing = (from.is_none() && !again).then(|| crate::vodhold::global().take(&id, None, crate::vodhold::now_ms())).flatten().map(|p| (p, self.now_ms + CONTINUE_WAIT_MS));
@@ -737,6 +767,7 @@ impl VodPlayerView {
             counting: self.countdown.active(),
             suggesting: self.suggesting,
             ended: st.ended,
+            skip: self.skip.is_some(),
             paused: is_paused(st),
             episodes: self.shelf.has_episodes(),
             shelf: self.shelf.is_open(),
@@ -932,11 +963,48 @@ impl VodPlayerView {
         self.menu.close();
         self.shelf.close();
         if self.next.is_some() {
-            self.countdown.start(self.now_ms);
+            // (Counting since the credits began: it counts on)
+            if !self.countdown.active() {
+                self.countdown.start(self.now_ms);
+            }
         } else {
             self.suggesting = self.suggestion.is_some();
         }
         self.show_osd(ctx, false);
+    }
+
+    /// The skip button and the credits' offer of the next episode, from DR's time codes at the playing position
+    fn follow_time_codes(&mut self, ctx: &mut Ctx, st: &Status) {
+        let playing_on = self.running && self.problem.is_empty() && !st.ended;
+        let (pos, dur) = (self.pos_ms(st) as f64 / 1000.0, self.duration_ms(st) as f64 / 1000.0);
+        let offer = if playing_on { self.skip_watch.update(self.playback.as_ref(), pos, dur, self.osd.shown()) } else { None };
+        // Not over the menu, the shelf, a scrub (or its seek landing) or the end card
+        let busy = self.scrub.active() || self.landing.is_some() || self.menu.is_open() || self.shelf.is_open() || self.countdown.active() || self.suggesting;
+        self.skip = offer.filter(|o| o.shown && !busy);
+        let Some(pb) = self.playback.as_ref().filter(|_| playing_on) else { return };
+        if !skip::in_credits(pb, pos, dur) {
+            self.credits_offered = false;
+        } else if !self.credits_offered && self.next.is_some() && !busy {
+            // The end credits began: the next episode counts down now rather than when the title ends
+            self.credits_offered = true;
+            self.countdown.start(self.now_ms);
+            self.show_osd(ctx, false);
+        }
+    }
+
+    /// OK on the skip button: to the end of the intro or summary, playing
+    fn skip_segment(&mut self, ctx: &mut Ctx, offer: Offer) {
+        let st = ctx.live.status.clone();
+        let at = (offer.target * 1000.0) as u64;
+        crate::log(&format!("vod {}: {} to {at} ms", self.item.id, offer.label()));
+        self.skip_watch.skipped();
+        self.skip = None;
+        ctx.media(Cmd::Seek(at));
+        if is_paused(&st) {
+            ctx.media(Cmd::Resume);
+        }
+        self.landing = Some((at, self.now_ms + LANDING_MS, st.position_ms));
+        self.stall.restart(self.now_ms);
     }
 
     /// The next episode is the first of another season (the season playing is known)
@@ -1004,6 +1072,17 @@ impl VodPlayerView {
         ctx.gfx.text_in(F_NEXT_LABEL, &label, card.x + 30, img.y + img_h + 21, 29, white(0.55));
         let title = ctx.gfx.fit(F_NEXT_TITLE, &after.title, w - 48);
         ctx.gfx.text_in(F_NEXT_TITLE, &title, card.x + 30, img.y + img_h + 21 + 29 + 6, 40, white(1.0));
+    }
+}
+
+impl VodPlayerView {
+    fn draw_skip(&self, ctx: &mut Ctx, bar: Option<&OsdContent>) {
+        let Some(offer) = self.skip else { return };
+        let label = offer.label();
+        let head = bar.map(|c| osd::layout_for(ctx.gfx, c).head_y);
+        let x = W - osd::PAD_X - button_width(ctx.gfx, label);
+        // The one thing OK presses while it shows: drawn focused
+        draw_button(ctx.gfx, x, skip_button_y(head), label, true);
     }
 }
 
@@ -1178,6 +1257,7 @@ impl View for VodPlayerView {
                 self.landing = None;
             }
         }
+        self.follow_time_codes(ctx, &st);
         let stay = self.stays(&st);
         if self.osd.tick(now, stay) {
             ctx.animate(Duration::from_millis(100));
@@ -1202,7 +1282,7 @@ impl View for VodPlayerView {
         // Draw when something that shows changed
         let c = self.content(&st);
         let sig = format!(
-            "{}|{}|{}|{}|{}|{}|{}|{:?}|{}|{}|{}|{}|{}|{}",
+            "{}|{}|{}|{}|{}|{}|{}|{:?}|{}|{}|{}|{}|{}|{}|{:?}",
             self.scrub.sig(),
             self.shelf.sig(),
             self.where_line,
@@ -1216,7 +1296,8 @@ impl View for VodPlayerView {
             self.countdown.left.unwrap_or(99),
             self.suggesting,
             self.problem,
-            self.osd.asked()
+            self.osd.asked(),
+            self.skip.map(|o| o.label())
         );
         if sig != self.seen {
             self.seen = sig;
@@ -1239,14 +1320,15 @@ impl View for VodPlayerView {
             }
             self.draw_end_card(ctx);
         }
-        if self.osd.shown() {
-            let c = self.content(&st);
-            osd::draw(ctx, &c);
+        let bar = self.osd.shown().then(|| self.content(&st));
+        if let Some(c) = &bar {
+            osd::draw(ctx, c);
             if c.scrubbing {
                 // (The info bar's layout while scrubbing: no description)
                 self.scrub.draw(ctx, &osd::layout(0, !c.message.is_empty()));
             }
         }
+        self.draw_skip(ctx, bar.as_ref());
         self.menu.draw(ctx);
     }
 
@@ -1304,6 +1386,8 @@ impl View for VodPlayerView {
                     if let Some(s) = self.suggestion.clone() {
                         self.leave_for(ctx, s);
                     }
+                } else if let Some(offer) = self.skip {
+                    self.skip_segment(ctx, offer);
                 } else if is_paused(&st) || st.ended {
                     ctx.media(Cmd::Resume);
                     self.hide_end_card();
@@ -1356,6 +1440,12 @@ impl View for VodPlayerView {
             }
             Key::Down => {
                 self.open_menu(ctx);
+                true
+            }
+            // Counting down over the credits while the title plays: Back stops the countdown, the credits play on
+            Key::Back if self.countdown.active() && !st.ended => {
+                self.hide_end_card();
+                self.show_osd(ctx, false);
                 true
             }
             // Back: the shell pops this screen (hide() stops the media)
@@ -1549,7 +1639,7 @@ mod tests {
 
     #[test]
     fn keys_line_texts_are_the_web_apps() {
-        let base = KeysState { problem: None, counting: false, suggesting: false, ended: false, paused: false, episodes: false, shelf: false };
+        let base = KeysState { problem: None, counting: false, suggesting: false, ended: false, skip: false, paused: false, episodes: false, shelf: false };
         assert_eq!(keys_line(&base), "OK: pause  ·  venstre/højre: spol  ·  ned: menu");
         assert_eq!(keys_line(&KeysState { paused: true, ..base }), "Pause  ·  OK: afspil  ·  ned: menu");
         assert_eq!(keys_line(&KeysState { ended: true, ..base }), "Slut  ·  OK: se igen  ·  Back: tilbage");
@@ -1563,6 +1653,18 @@ mod tests {
         // The end card's keys win over the shelf hint
         assert_eq!(keys_line(&KeysState { episodes: true, counting: true, ..base }), "OK: afspil nu  ·  Back: stop");
         assert_eq!(keys_line(&KeysState { shelf: true, paused: true, ..base }), "OK: afspil  ·  venstre/højre: afsnit  ·  ned: luk");
+        // The skip button shows: OK skips, paused or not
+        assert_eq!(keys_line(&KeysState { skip: true, ..base }), "OK: spring over  ·  venstre/højre: spol  ·  ned: menu");
+        assert_eq!(keys_line(&KeysState { skip: true, paused: true, episodes: true, ..base }), "OK: spring over  ·  venstre/højre: spol  ·  op: afsnit  ·  ned: menu");
+        assert_eq!(keys_line(&KeysState { skip: true, counting: true, ..base }), "OK: afspil nu  ·  Back: stop");
+    }
+
+    #[test]
+    fn the_skip_button_sits_over_the_bar_or_near_the_bottom() {
+        let l = osd::layout(0, false);
+        let over = skip_button_y(Some(l.head_y));
+        assert!(over + BUTTON_H < l.head_y && over > l.top, "in the bar's shade, over its label");
+        assert_eq!(skip_button_y(None) + BUTTON_H, H - osd::PAD_BOTTOM);
     }
 
     #[test]

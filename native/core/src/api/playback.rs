@@ -98,6 +98,10 @@ pub trait Session {
     fn profile_token(&self) -> Option<String>;
     /// Renews the login after a 401; false when it could not
     fn renew(&self) -> bool;
+    /// The account token of DR's new platform (`auth::PLATFORM_API`); None: look streams up on the old API only
+    fn platform_token(&self) -> Option<String> {
+        None
+    }
 }
 
 /// Not logged in
@@ -218,8 +222,76 @@ pub fn videos_url(item_id: &str, logged_in: bool) -> String {
     }
 }
 
-/// Playback info for an item id: with the account token when logged in, else anonymously. Blocks.
+const PLATFORM_VIDEOS: &str = "delivery=stream%2Cprogressive&resolution=HD-1080&device=hbbtv&sub=Registered&lang=da&geoLocation=dk";
+
+/// The item's watch path on the old API (`/se/<slug>_<id>`), which the new platform's pages share
+pub fn old_item_url(item_id: &str) -> String {
+    format!("{}/items/{item_id}?device=web_browser&lang=da", crate::api::catalog::API)
+}
+
+/// The new platform's page of a watch path: its first entry's item carries the UUID
+pub fn platform_page_url(watch_path: &str) -> String {
+    format!("{}/page?device=hbbtv&lang=da&geoLocation=dk&sub=Anonymous2&path={}", crate::api::auth::PLATFORM_API, crate::api::http::url_encode(watch_path))
+}
+
+pub fn platform_videos_url(uuid: &str) -> String {
+    format!("{}/account/items/{uuid}/videos?{PLATFORM_VIDEOS}", crate::api::auth::PLATFORM_API)
+}
+
+fn get_json(http: &dyn Http, url: &str) -> Result<Value, HttpError> {
+    let text = http.get(url, None)?;
+    serde_json::from_str(&text).map_err(|e| HttpError { status: 0, message: format!("{url}: {e}") })
+}
+
+/// The new platform's UUID of an old item id (numeric ids map for good: kept for the app's life). Two lookups the
+/// first time: the item's watch path on the old API, then that path's page on the new one; the two must agree on
+/// the programme (`customId`, DR's production urn), so a re-used path never plays another title. Blocks.
+pub fn platform_id(http: &dyn Http, item_id: &str) -> Result<String, HttpError> {
+    static IDS: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
+    if let Some(uuid) = IDS.lock().unwrap().as_ref().and_then(|m| m.get(item_id)) {
+        return Ok(uuid.clone());
+    }
+    let missing = |what: &str| HttpError { status: 404, message: format!("{item_id}: {what}") };
+    let old = get_json(http, &old_item_url(item_id))?;
+    let path = ["watchPath", "path"].iter().filter_map(|k| old[*k].as_str()).find(|p| !p.is_empty()).ok_or_else(|| missing("no path on the old API"))?;
+    let page = get_json(http, &platform_page_url(path))?;
+    let item = &page["entries"][0]["item"];
+    let uuid = item["id"].as_str().filter(|id| !id.is_empty()).ok_or_else(|| missing("no item on the new platform's page"))?;
+    let (was, is) = (old["customId"].as_str().unwrap_or(""), item["customId"].as_str().unwrap_or(""));
+    if !was.is_empty() && !is.is_empty() && was != is {
+        return Err(missing(&format!("the new platform's page is of another programme ({is}, not {was})")));
+    }
+    IDS.lock().unwrap().get_or_insert_with(HashMap::new).insert(item_id.to_string(), uuid.to_string());
+    Ok(uuid.to_string())
+}
+
+/// The streams of an item on DR's new platform, with its token. Blocks.
+pub fn fetch_platform_playback(http: &dyn Http, session: &dyn Session, item_id: &str) -> Result<Playback, HttpError> {
+    let uuid = platform_id(http, item_id)?;
+    let url = platform_videos_url(&uuid);
+    let text = with_renew(session, || http.get(&url, session.platform_token().as_deref()))?;
+    let json: Value = serde_json::from_str(&text).map_err(|e| HttpError { status: 0, message: format!("{url}: {e}") })?;
+    Ok(to_playback(&json))
+}
+
+impl Playback {
+    /// No version has a stream
+    pub fn is_empty(&self) -> bool {
+        [&self.standard, &self.spoken, &self.described, &self.signed].iter().all(|v| v.hls.is_empty() && v.mp4.is_empty() && v.ts.is_empty())
+    }
+}
+
+/// Playback info for an item id. With the new platform's token, from there first (the old API's addresses are gone
+/// for some titles); that failing or empty, or without the token: the old API, with the account token when logged
+/// in, else anonymously. Blocks.
 pub fn fetch_playback(http: &dyn Http, session: &dyn Session, item_id: &str) -> Result<Playback, HttpError> {
+    if session.platform_token().is_some() {
+        match fetch_platform_playback(http, session, item_id) {
+            Ok(p) if !p.is_empty() => return Ok(p),
+            Ok(_) => crate::log(&format!("playback {item_id}: the new platform lists no stream, asking the old API")),
+            Err(e) => crate::log(&format!("playback {item_id}: new platform: {}, asking the old API", e.message)),
+        }
+    }
     let url = videos_url(item_id, session.account_token().is_some());
     let text = with_renew(session, || http.get(&url, session.account_token().as_deref()))?;
     let json: Value = serde_json::from_str(&text).map_err(|e| HttpError { status: 0, message: format!("{url}: {e}") })?;
@@ -234,7 +306,7 @@ pub struct PlaybackCache {
 
 impl PlaybackCache {
     pub fn get(&self, http: &dyn Http, session: &dyn Session, item_id: &str) -> Result<Playback, HttpError> {
-        let key = videos_url(item_id, session.account_token().is_some());
+        let key = format!("{}{}", videos_url(item_id, session.account_token().is_some()), if session.platform_token().is_some() { "#platform" } else { "" });
         if let Some((at, p)) = self.entries.lock().unwrap().get(&key) {
             if at.elapsed() < VIDEOS_TTL {
                 return Ok(p.clone());
@@ -1027,6 +1099,74 @@ mod tests {
         cache.get(&http, &TwoTokens, "7").unwrap();
         let urls: Vec<_> = http.asked.borrow().iter().skip(2).map(|a| a.0.clone()).collect();
         assert_eq!(urls, [anon, logged]);
+    }
+
+    /// Logged in with a token of the new platform too
+    struct Platform;
+
+    impl Session for Platform {
+        fn account_token(&self) -> Option<String> {
+            Some("ACC".into())
+        }
+        fn profile_token(&self) -> Option<String> {
+            Some("PROF".into())
+        }
+        fn renew(&self) -> bool {
+            false
+        }
+        fn platform_token(&self) -> Option<String> {
+            Some("PLAT".into())
+        }
+    }
+
+    const NEW_VIDEOS_JSON: &str = r#"[{"accessService":"StandardVideo","format":"video/hls","containerFormat":"FMP4","url":"https://new/h.m3u8","drm":"None"}]"#;
+
+    /// The old API's item and the new platform's page of its watch path (`custom`: the page's programme urn)
+    fn platform_pages(id: &str, custom: &str) -> Vec<(String, String)> {
+        let path = format!("/se/titel_{id}");
+        vec![
+            (old_item_url(id), format!(r#"{{"id":"{id}","path":"/episode/titel_{id}","watchPath":"{path}","customId":"urn:x:{id}"}}"#)),
+            (platform_page_url(&path), format!(r#"{{"entries":[{{"item":{{"id":"uuid-{id}","customId":"{custom}"}}}}]}}"#)),
+            (platform_videos_url(&format!("uuid-{id}")), NEW_VIDEOS_JSON.into()),
+            (videos_url(id, true), VIDEOS_JSON.into()),
+        ]
+    }
+
+    fn fake_of(pages: &[(String, String)]) -> Fake {
+        Fake::new(&pages.iter().map(|(u, b)| (u.as_str(), b.as_str())).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn with_the_new_platforms_token_streams_come_from_there_by_uuid() {
+        assert_eq!(platform_page_url("/se/a_1"), "https://api.drtv-platform.dr.dk/api/page?device=hbbtv&lang=da&geoLocation=dk&sub=Anonymous2&path=%2Fse%2Fa_1");
+        assert_eq!(platform_videos_url("u"), "https://api.drtv-platform.dr.dk/api/account/items/u/videos?delivery=stream%2Cprogressive&resolution=HD-1080&device=hbbtv&sub=Registered&lang=da&geoLocation=dk");
+        let http = fake_of(&platform_pages("9101", "urn:x:9101"));
+        let p = fetch_playback(&http, &Platform, "9101").unwrap();
+        assert_eq!(p.standard.hls, "https://new/h.m3u8");
+        let asked = http.asked.borrow().clone();
+        assert_eq!(asked.last().unwrap(), &(platform_videos_url("uuid-9101"), Some("PLAT".to_string())));
+        // The id's UUID is kept: the next lookup asks only for the videos
+        fetch_playback(&http, &Platform, "9101").unwrap();
+        assert_eq!(http.asked.borrow().len(), asked.len() + 1);
+        // Without the token: the old API, as before
+        let http = fake_of(&platform_pages("9102", "urn:x:9102"));
+        assert_eq!(fetch_playback(&http, &TwoTokens, "9102").unwrap().standard.hls, "https://x/h.m3u8");
+        assert_eq!(http.asked.borrow().len(), 1);
+    }
+
+    #[test]
+    fn the_old_api_is_asked_when_the_new_platform_fails_or_has_another_programme() {
+        // The new platform's page is of another programme: not played from there
+        let http = fake_of(&platform_pages("9103", "urn:x:other"));
+        assert_eq!(fetch_playback(&http, &Platform, "9103").unwrap().standard.hls, "https://x/h.m3u8");
+        // Its videos failing
+        let mut pages = platform_pages("9104", "urn:x:9104");
+        pages.retain(|(u, _)| *u != platform_videos_url("uuid-9104"));
+        assert_eq!(fetch_playback(&fake_of(&pages), &Platform, "9104").unwrap().standard.hls, "https://x/h.m3u8");
+        // Listing nothing
+        let mut pages = platform_pages("9105", "urn:x:9105");
+        pages[2].1 = "[]".into();
+        assert_eq!(fetch_playback(&fake_of(&pages), &Platform, "9105").unwrap().standard.hls, "https://x/h.m3u8");
     }
 
     #[test]

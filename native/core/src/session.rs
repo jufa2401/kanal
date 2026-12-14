@@ -103,6 +103,9 @@ impl playback::Session for LoginSession {
         s.auth.renew();
         s.auth.is_logged_in()
     }
+    fn platform_token(&self) -> Option<String> {
+        get()?.auth.platform_token()
+    }
 }
 
 // ---- items and list changes

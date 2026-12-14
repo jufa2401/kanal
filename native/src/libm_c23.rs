@@ -4,6 +4,9 @@
 //! Written with comparisons only: a `.min()` in here would call itself. Exported under the C names on the TV (armv7
 //! Linux) only; elsewhere they are plain functions for the tests.
 
+// Only the TV links to them; elsewhere only the tests call them
+#![cfg_attr(not(all(target_arch = "arm", target_os = "linux")), allow(dead_code))]
+
 macro_rules! min_max {
     ($min:ident, $max:ident, $t:ty) => {
         #[cfg_attr(all(target_arch = "arm", target_os = "linux"), unsafe(no_mangle))]

@@ -27,7 +27,7 @@ sdl2 = []
 
 [dependencies]
 kanal-core = { path = "core" }
-libloading = "0.8"
+libloading = "0.9"
 serde_json = "1"
 fontdue = { version = "0.9.5", optional = true }
 zune-jpeg = { version = "0.5.15", optional = true }

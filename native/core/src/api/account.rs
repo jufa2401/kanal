@@ -70,6 +70,9 @@ pub struct Item {
     /// Episodes and seasons: their series (what "Min liste" keeps for them)
     pub show_id: Option<String>,
     pub event: Option<LiveEvent>,
+    /// The short preview clip and the trailers' watch paths (catalog::preview_url / trailer_paths)
+    pub preview: String,
+    pub trailers: Vec<String>,
 }
 
 /// A text DR's editors wrote ('' for none, and for DR's placeholder for one not written: a link item's "LinkItem")
@@ -125,6 +128,8 @@ pub fn to_item(raw: &Value) -> Item {
         progress: None,
         show_id: None,
         event: None,
+        preview: super::catalog::preview_url(raw),
+        trailers: super::catalog::trailer_paths(raw),
     };
     let show = id_text(&raw["showId"]);
     if !show.is_empty() && show != "0" {

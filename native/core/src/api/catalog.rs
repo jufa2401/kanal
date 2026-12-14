@@ -88,6 +88,12 @@ pub struct Item {
     /// Episodes and seasons: their series
     pub show_id: String,
     pub event: Option<LiveEvent>,
+    /// DR's short preview clip (`customFields.ShortVideoUrl`: an HLS master of about 8 s, on part of the titles; ''
+    /// for none)
+    pub preview: String,
+    /// Trailers by watch path (`trailer_paths`; `item_at` makes one an item). DR lists none on its titles as of
+    /// 2026-12-14
+    pub trailers: Vec<String>,
 }
 
 /// hero = large top banner, poster = 2:3, landscape = 16:9, category = small cards, text = text links, live = channels
@@ -219,6 +225,8 @@ pub fn to_item(raw: &Value) -> Item {
         year: num(&raw["releaseYear"]),
         images: Images { tile: s(&img["tile"]), poster: s(&img["poster"]), wallpaper: s(&img["wallpaper"]) },
         show_id: s(&raw["showId"]),
+        preview: preview_url(raw),
+        trailers: trailer_paths(raw),
         kind,
         ..Default::default()
     };

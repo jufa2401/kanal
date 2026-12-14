@@ -1,5 +1,6 @@
 ---
 source: core/tests/snapshots.rs
+assertion_line: 56
 expression: items
 ---
 [
@@ -25,6 +26,8 @@ expression: items
             "00000000-0000-4000-8000-000000900008",
         ),
         event: None,
+        preview: "https://cdn-short.example.invalid/all/clear/none/00/0000000000000000000000c3/00000000003/short.mp4",
+        trailers: [],
     },
     Item {
         id: "00000000-0000-4000-8000-000000900009",
@@ -48,6 +51,8 @@ expression: items
             "00000000-0000-4000-8000-000000900010",
         ),
         event: None,
+        preview: "https://cdn-short.example.invalid/all/clear/none/00/0000000000000000000000c3/00000000003/short.mp4",
+        trailers: [],
     },
     Item {
         id: "00000000-0000-4000-8000-000000900012",
@@ -69,6 +74,8 @@ expression: items
         progress: None,
         show_id: None,
         event: None,
+        preview: "",
+        trailers: [],
     },
     Item {
         id: "00000000-0000-4000-8000-000000900013",
@@ -90,5 +97,7 @@ expression: items
         progress: None,
         show_id: None,
         event: None,
+        preview: "",
+        trailers: [],
     },
 ]

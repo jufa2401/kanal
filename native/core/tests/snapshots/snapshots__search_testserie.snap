@@ -1,5 +1,6 @@
 ---
 source: core/tests/snapshots.rs
+assertion_line: 90
 expression: "search::parse_search(&fixture(\"search.json\")).unwrap()"
 ---
 SearchResult {
@@ -23,6 +24,8 @@ SearchResult {
             },
             show_id: None,
             event: None,
+            preview: "",
+            trailers: [],
         },
         SearchItem {
             id: "00000000-0000-4000-8000-000000900023",
@@ -43,6 +46,8 @@ SearchResult {
             },
             show_id: None,
             event: None,
+            preview: "",
+            trailers: [],
         },
     ],
     movies: [],
@@ -66,6 +71,8 @@ SearchResult {
             },
             show_id: None,
             event: None,
+            preview: "",
+            trailers: [],
         },
         SearchItem {
             id: "00000000-0000-4000-8000-000000900025",
@@ -88,6 +95,8 @@ SearchResult {
                 "00000000-0000-4000-8000-000000900027",
             ),
             event: None,
+            preview: "https://cdn-short.example.invalid/all/clear/none/00/0000000000000000000000c3/00000000003/short.mp4",
+            trailers: [],
         },
     ],
 }

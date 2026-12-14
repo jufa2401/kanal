@@ -126,7 +126,7 @@ pub fn item_to_json(it: &Item) -> Value {
         "path": it.path, "watchPath": it.watch_path, "duration": it.duration, "episodeNumber": it.episode_number,
         "seasonNumber": it.season_number, "year": it.year,
         "images": { "tile": it.images.tile, "poster": it.images.poster, "wallpaper": it.images.wallpaper },
-        "progress": it.progress, "showId": it.show_id,
+        "progress": it.progress, "showId": it.show_id, "preview": it.preview, "trailers": it.trailers,
     });
     if let Some(e) = &it.event {
         v["event"] = json!({ "start": e.start, "end": e.end, "channelId": e.channel_id, "vodId": e.vod_id });
@@ -170,6 +170,8 @@ pub fn item_from_json(v: &Value) -> Option<Item> {
             channel_id: st(e, "channelId"),
             vod_id: st(e, "vodId"),
         }),
+        preview: st(v, "preview"),
+        trailers: v["trailers"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect(),
     })
 }
 

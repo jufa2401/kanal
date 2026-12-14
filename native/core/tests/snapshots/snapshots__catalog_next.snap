@@ -1,5 +1,6 @@
 ---
 source: core/tests/snapshots.rs
+assertion_line: 48
 expression: "catalog::parse_next(&fixture(\"next.json\"))"
 ---
 Some(
@@ -26,5 +27,7 @@ Some(
         badge: "",
         show_id: "00000000-0000-4000-8000-000000009001",
         event: None,
+        preview: "https://cdn-short.example.invalid/all/clear/none/00/0000000000000000000000c3/00000000003/short.mp4",
+        trailers: [],
     },
 )

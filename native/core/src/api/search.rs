@@ -57,6 +57,9 @@ pub struct SearchItem {
     /// Episodes and seasons: their series
     pub show_id: Option<String>,
     pub event: Option<LiveEvent>,
+    /// The short preview clip and the trailers' watch paths (catalog::preview_url / trailer_paths)
+    pub preview: String,
+    pub trailers: Vec<String>,
 }
 
 impl SearchItem {
@@ -169,6 +172,8 @@ pub fn to_item(raw: &Value) -> SearchItem {
         images: Images { tile: text(img, "tile"), poster: text(img, "poster"), wallpaper: text(img, "wallpaper") },
         show_id: None,
         event: None,
+        preview: super::catalog::preview_url(raw),
+        trailers: super::catalog::trailer_paths(raw),
     };
     if let Some(show) = raw.get("showId").filter(|v| truthy(v)) {
         item.show_id = Some(js_string(show));

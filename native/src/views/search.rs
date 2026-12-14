@@ -77,6 +77,8 @@ pub fn item_of(s: &SearchItem) -> Item {
             channel_id: e.channel_id.clone(),
             vod_id: e.vod_id.clone(),
         }),
+        preview: s.preview.clone(),
+        trailers: s.trailers.clone(),
     }
 }
 

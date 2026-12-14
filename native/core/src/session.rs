@@ -149,6 +149,8 @@ pub fn from_account(i: &account::Item) -> catalog::Item {
         badge: String::new(),
         show_id: i.show_id.clone().unwrap_or_default(),
         event: i.event.as_ref().map(|e| LiveEvent { start: e.start, end: e.end, channel_id: e.channel_id.clone(), vod_id: e.vod_id.clone() }),
+        preview: i.preview.clone(),
+        trailers: i.trailers.clone(),
     }
 }
 
@@ -169,6 +171,8 @@ pub fn to_account(i: &catalog::Item) -> account::Item {
         progress: (i.progress > 0.0).then_some(i.progress as f64),
         show_id: (!i.show_id.is_empty()).then(|| i.show_id.clone()),
         event: i.event.as_ref().map(|e| account::LiveEvent { start: e.start, end: e.end, channel_id: e.channel_id.clone(), vod_id: e.vod_id.clone() }),
+        preview: i.preview.clone(),
+        trailers: i.trailers.clone(),
     }
 }
 

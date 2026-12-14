@@ -1,5 +1,6 @@
 ---
 source: core/tests/snapshots.rs
+assertion_line: 43
 expression: "catalog::to_page(&json(\"page_episode.json\"))"
 ---
 Page {
@@ -31,6 +32,8 @@ Page {
             badge: "",
             show_id: "00000000-0000-4000-8000-000000009001",
             event: None,
+            preview: "https://cdn-short.example.invalid/all/clear/none/00/0000000000000000000000c3/00000000003/short.mp4",
+            trailers: [],
         },
     ),
     show_title: "Testserie 1",
@@ -73,6 +76,8 @@ Page {
             badge: "",
             show_id: "00000000-0000-4000-8000-000000009001",
             event: None,
+            preview: "",
+            trailers: [],
         },
         Item {
             id: "00000000-0000-4000-8000-000000900005",
@@ -97,6 +102,8 @@ Page {
             badge: "",
             show_id: "00000000-0000-4000-8000-000000009001",
             event: None,
+            preview: "",
+            trailers: [],
         },
     ],
 }

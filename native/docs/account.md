@@ -43,6 +43,13 @@ when it opens. The TV's login is plain JSON in that file, so it comes along: no 
 **Unverified on the TV:** that `/media/developer/dk.kanal.tv-data` persists across a TV reboot (it is the partition
 other apps rely on; the move is from 0.10.1). Do not use the app's install dir.
 
+Ids from before DR's new backend (`idmigration.rs`): the old API's ids were numbers, the new backend's are UUIDs. When
+the app's store opens (`store::open_app_store`, from `init_global`) without the marker `idScheme` = `"uuid"`, the keys
+that held old ids are dropped (`resume`, `seriesAt`, `forside`, `live`) and the marker is written; a fresh install
+gets the marker at once, a marked store is left alone. Nothing is mapped: DR's watched map (UUIDs) refills `resume`
+when logged in, and the rest refills as the app runs. The id-keyed caches (`api::cache`, playback, prefetch) are in
+memory only.
+
 ## auth.rs (login, DR device flow)
 Login page flow (see views/account.ts; texts in `auth::text`):
 1. `let h = auth.begin_login();` (worker thread). Poll `h.events`:

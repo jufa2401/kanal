@@ -459,7 +459,14 @@ static GLOBAL: OnceLock<Arc<Store>> = OnceLock::new();
 /// app: its webOS directory; a desktop app: `dirs::data_dir()/dk.kanal.desktop`). The first call wins; later ones give the
 /// same store whatever directory they pass. The directory is created on the first write.
 pub fn init_global(data_dir: &Path) -> Arc<Store> {
-    GLOBAL.get_or_init(|| Arc::new(Store::open(data_dir.join("store.json")))).clone()
+    GLOBAL.get_or_init(|| open_app_store(data_dir)).clone()
+}
+
+/// The app's store in `data_dir`, with what was saved under the old API's ids dropped once (`idmigration`)
+pub fn open_app_store(data_dir: &Path) -> Arc<Store> {
+    let store = Store::open(data_dir.join("store.json"));
+    crate::idmigration::migrate(&store);
+    Arc::new(store)
 }
 
 /// The global store once `init_global` (or `session::init`) has run; before that a fresh in-memory one (host

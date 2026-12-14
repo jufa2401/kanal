@@ -17,6 +17,7 @@ pub mod h264;
 pub mod hls;
 #[cfg(feature = "hlsproxy")]
 pub mod hlsproxy;
+pub mod idmigration;
 pub mod iframes;
 pub mod jobs;
 pub mod lifecycle;

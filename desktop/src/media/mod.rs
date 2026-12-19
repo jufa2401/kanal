@@ -16,6 +16,8 @@
 //! Windows: the display is kept awake as on Linux (`keepawake`: SetThreadExecutionState, on the main thread that
 //! also lets go). No media keys or Now Playing yet: `souvlaki`'s Windows side (SystemMediaTransportControls) needs
 //! the window's HWND when it starts, and this session starts before the window exists.
+// Windows: nothing sends remote commands yet (above)
+#![cfg_attr(target_os = "windows", allow(dead_code))]
 
 #[cfg(target_os = "linux")]
 mod linux;

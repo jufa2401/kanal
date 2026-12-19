@@ -116,11 +116,12 @@ objc2-core-media = { version = "0.3", features = ["CMTime"] }
 kanal-core = { path = "../native/core", default-features = false, features = ["hlsproxy"] }
 # GStreamer's playbin3 (src/player/gst.rs), the same player on Linux and Windows; only the video output differs
 gstreamer = "0.25"
-gstreamer-video = "0.25"
 # Keeps the display on while a video plays (Linux: org.freedesktop.ScreenSaver; Windows: SetThreadExecutionState)
 keepawake = "0.6.1"
 
 [target.'cfg(target_os = "linux")'.dependencies]
+# waylandsink's VideoOverlay (src/player/wayland_out.rs)
+gstreamer-video = "0.25"
 # The same wayland-client/backend GPUI uses (client_system: C libwayland), to add the video holder subsurface
 wayland-client = "0.31"
 wayland-backend = { version = "0.3", features = ["client_system"] }

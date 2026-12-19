@@ -111,7 +111,7 @@ Video
 
 Licences
 - Kanal: GPL-3.0-only (LICENSE.txt); the corresponding source is named in SOURCE.txt.
-- The bundled GStreamer runtime ($gstVersion: the DLLs next to kanal.exe and in lib\ and libexec\) is the GStreamer
+- The bundled GStreamer runtime (${gstVersion}: the DLLs next to kanal.exe and in lib\ and libexec\) is the GStreamer
   project's own MSVC build, unmodified. GStreamer and most of its libraries (GLib, libsoup, FFmpeg's libav, ...)
   are under the GNU LGPL 2.1 or later, others under their own free licences (share\licenses). Their source code:
   https://gstreamer.freedesktop.org/src/ (and the Cerbero build recipes,

@@ -98,6 +98,7 @@ PARITY.md has 45 "pending TV test" mentions in 36 bullets; the tags below are th
 | `min-liste` | 170 | Hand (LIST / 0 change the account) | none |
 | `settings` | 178 | Eyes (nothing is changed) | `indstillinger` |
 | `resume-dr` | 198 | Hand (watch a title on the phone or dr.dk, then open it on the TV: "Fortsætter fra ..."); log `resume: DR's watched map, N titles` at start, login, return to the app and each title start (`, N newer here kept` when the TV's own position was newer) | none |
+| `related-row` | 205 | Hand (logged in: open a programme page, the row "Mere som dette" is the last one under the episodes; logged out: no row, no message); log `detail <path>: related, N titles` | none |
 
 **One-press play and the title hunt (0.7.2, 0.7.4).** Since 0.7.2 OK on a single title (episode, film) or on anything in Se
 videre starts it at once; a series still opens its detail page first, and so does every title when Indstillinger › OK på et afsnit

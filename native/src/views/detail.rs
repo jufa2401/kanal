@@ -41,6 +41,7 @@ use crate::views::page::LoadStatus;
 use crate::views::personal::{ListActions, ListPlan, plan_list_key};
 use crate::api::auth::text as login_text;
 use crate::views::player::VodPlayerView;
+use kanal_core::related;
 use kanal_core::trailer;
 use std::time::{Duration, Instant};
 
@@ -201,6 +202,8 @@ pub struct DetailView {
     episodes: Option<RowView>,
     /// The page's own rows, under the episodes; they show once they turn out to have items
     rows: Vec<RowView>,
+    /// DR's "Mere som dette" for the page's title (asked when logged in; the row joins `rows` when it has titles)
+    related: Pending<Vec<Item>>,
     zone: Zone,
     has_focus: bool,
     offset: Anim,
@@ -250,6 +253,7 @@ impl DetailView {
             season_pending: Pending::none(),
             episodes: None,
             rows: Vec::new(),
+            related: Pending::none(),
             zone: Zone::Buttons,
             has_focus: true,
             offset: Anim::new(0.0),
@@ -330,6 +334,7 @@ impl DetailView {
             self.set_episodes(ctx, page.episodes.clone(), if self.season { "" } else { &item.id });
         }
         self.rows = page.rows.iter().cloned().map(RowView::new).collect();
+        self.ask_related(ctx, &item);
         // A series page opens on the season the user was last in
         if self.season {
             self.follow_memory(ctx);
@@ -338,6 +343,28 @@ impl DetailView {
         self.refresh_marks(ctx);
         self.check_list(ctx);
         self.prepare.touch(self.now_ms(ctx));
+        ctx.animate(Duration::from_millis(300));
+    }
+
+    /// "Mere som dette": DR's related titles, only with a login (DR answers 401 without one: no row, no message)
+    fn ask_related(&mut self, ctx: &mut Ctx, item: &Item) {
+        self.related = Pending::none();
+        if !session::logged_in() {
+            return;
+        }
+        if let Some(id) = related::ask_about(item) {
+            self.related = ctx.jobs.run(move |net| catalog::get_related(net, &id));
+        }
+    }
+
+    /// DR's answer: one more row under the page's own, or nothing (also on a failure, which only the log shows)
+    fn on_related(&mut self, ctx: &mut Ctx, answer: Result<Vec<Item>, String>) {
+        let (Some(item), Ok(items)) = (self.item.as_ref(), answer.as_ref().map_err(|e| crate::log(&format!("detail {}: related: {e}", self.path)))) else { return };
+        let existing: Vec<(&str, &str)> = self.rows.iter().map(|r| (r.data.id.as_str(), r.data.title.as_str())).collect();
+        let Some(row) = related::row(item, items.clone(), &existing) else { return };
+        crate::log(&format!("detail {}: related, {} titles", self.path, row.items.len()));
+        self.rows.push(RowView::new(row));
+        self.mark();
         ctx.animate(Duration::from_millis(300));
     }
 
@@ -612,6 +639,9 @@ impl View for DetailView {
                 self.sync_list_button();
                 ctx.animate(Duration::from_millis(100));
             }
+        if let Some(answer) = self.related.poll() {
+            self.on_related(ctx, answer);
+        }
         match self.trailer_job.poll() {
             Some(Ok(Some(t))) => ctx.act(Action::Play(Box::new(VodPlayerView::new(t, Vec::new())))),
             Some(Ok(None)) => ctx.toast("Traileren findes ikke hos DR."),

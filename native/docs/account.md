@@ -60,6 +60,12 @@ stamp is later than DR's date for the same title (a position reported while offl
 (also when DR sends no date); entries go in oldest first so the 300 kept are the newest of a longer history. A user's mark is
 still held against DR's map as before. Not done: a newer local position is not pushed back to DR (the next report does that).
 
+"Mere som dette" (0.12.0, `related.rs`): `related::ask_about(item)` names what DR is asked about (a season: its series),
+`catalog::get_related` asks through the login (`Account::related`, `{"items": [...]}` or a bare list), `related::row` makes the
+row (no page title or series, each title once, only titles that open, at most 24, posters or landscape by kind; None when
+nothing is left or the page has such a row already). The detail screens ask only when logged in, so nothing is sent that DR
+answers with 401; the row joins the page's own rows when the answer comes, and every failure only logs.
+
 ## auth.rs (login, DR device flow)
 Login page flow (see views/account.ts; texts in `auth::text`):
 1. `let h = auth.begin_login();` (worker thread). Poll `h.events`:

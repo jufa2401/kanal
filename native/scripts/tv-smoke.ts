@@ -132,6 +132,7 @@ export const PARITY_ITEMS: Record<string, { line: number; name: string }> = {
   "min-liste": { line: 170, name: "Min liste" },
   settings: { line: 178, name: "Indstillinger" },
   "resume-dr": { line: 198, name: "Resume from DR's positions (newer of local and DR)" },
+  "related-row": { line: 205, name: "Mere som dette on detail pages" },
 };
 
 const rep = (key: string, n: number): string[] => Array(n).fill(key);

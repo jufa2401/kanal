@@ -637,7 +637,9 @@ impl Account {
 
     /// DR's "Du vil måske også kunne lide" for an item (other series and films)
     pub fn related(&self, item_id: &str) -> Result<Vec<Item>, HttpError> {
-        Ok(map_items(&self.cached(&format!("{API_LOGIN}/items/{}/related?{SHORT_LOGIN}", url_encode(item_id)), PAGE_TTL_MS)?["items"]))
+        let raw = self.cached(&format!("{API_LOGIN}/items/{}/related?{SHORT_LOGIN}", url_encode(item_id)), PAGE_TTL_MS)?;
+        // `{"items": [...]}`, or the bare list
+        Ok(map_items(if raw.is_array() { &raw } else { &raw["items"] }))
     }
 }
 
@@ -935,6 +937,9 @@ mod tests {
         assert!(acc.next("4002").unwrap().is_none());
         http.on(Method::Get, &format!("{API_LOGIN}/items/4001/related"), Ok(r#"{"items": [{"id": 1, "type": "show", "title": "A"}, {"id": 2, "type": "show", "title": "B"}]}"#));
         assert_eq!(acc.related("4001").unwrap().len(), 2);
+        let (acc, http) = rig(true);
+        http.on(Method::Get, &format!("{API_LOGIN}/items/4003/related"), Ok(r#"[{"id": 1, "type": "show", "title": "A"}]"#));
+        assert_eq!(acc.related("4003").unwrap().len(), 1);
     }
 
     #[test]

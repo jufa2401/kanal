@@ -18,6 +18,7 @@
 
 use kanal_core::api::account;
 use kanal_core::api::catalog::{self, Item, Page, RowKind, Season, UserList, format_duration};
+use kanal_core::related;
 use kanal_core::jobs::Pending;
 use kanal_core::mylist::{self, ListButton, Press, Toggled};
 use kanal_core::panel::{HoldAction, OpenWith, marking_buttons, season_marking_buttons};
@@ -136,6 +137,8 @@ pub struct DetailScreen {
     season_job: Pending<(usize, Page)>,
     episodes: Vec<Item>,
     rows: Vec<RowState>,
+    /// DR's "Mere som dette" for the page's title (asked when logged in; the row joins `rows` when it has titles)
+    related: Pending<Vec<Item>>,
     focus: GridFocus,
     scrolls: Scrolls,
     page_scroll: ScrollHandle,
@@ -182,6 +185,7 @@ impl DetailScreen {
             season_job: Pending::none(),
             episodes: Vec::new(),
             rows: Vec::new(),
+            related: Pending::none(),
             focus: GridFocus::default(),
             scrolls: Scrolls::default(),
             page_scroll: ScrollHandle::new(),
@@ -279,6 +283,37 @@ impl DetailScreen {
     }
 
     /// Afspil and the meta line from where the user is
+    /// "Mere som dette": DR's related titles, only with a login (DR answers 401 without one: no row, no message)
+    fn ask_related(&mut self, env: &mut Env) {
+        self.related = Pending::none();
+        if !session::logged_in() {
+            return;
+        }
+        if let Some(id) = self.item.as_ref().and_then(related::ask_about) {
+            self.related = env.jobs.run(move |net| catalog::get_related(net, &id));
+        }
+    }
+
+    /// DR's answer: one more row under the page's own, or nothing (also on a failure, which only the log shows)
+    fn on_related(&mut self, answer: Result<Vec<Item>, String>) -> bool {
+        let items = match answer {
+            Ok(items) => items,
+            Err(e) => {
+                eprintln!("kanal: detail {}: related: {e}", self.path);
+                return false;
+            }
+        };
+        let Some(item) = self.item.as_ref() else { return false };
+        let existing: Vec<(&str, &str)> = self.rows.iter().map(|r| (r.row.id.as_str(), r.row.title.as_str())).collect();
+        let Some(row) = related::row(item, items, &existing) else { return false };
+        eprintln!("kanal: detail {}: related, {} titles", self.path, row.items.len());
+        let items = row.items.clone();
+        let mut state = RowState::kept(row, items);
+        state.stale = false;
+        self.rows.push(state);
+        true
+    }
+
     fn update_play(&mut self) {
         let Some(item) = self.item.clone() else { return };
         let play_button = self.play_target.is_some() && self.list_button != Some(0);
@@ -545,6 +580,7 @@ impl Screen for DetailScreen {
             Some(Ok(page)) => {
                 eprintln!("kanal: detail {}: {} episodes, {} rows", self.path, page.episodes.len(), page.rows.len());
                 self.render_page(page);
+                self.ask_related(env);
                 if std::mem::take(&mut self.autoplay)
                     && let Some(item) = self.play_target.clone()
                 {
@@ -595,6 +631,9 @@ impl Screen for DetailScreen {
             }
             self.sync_list_button();
             changed = true;
+        }
+        if let Some(answer) = self.related.poll() {
+            changed |= self.on_related(answer);
         }
         for r in &mut self.rows {
             r.load(env.jobs);

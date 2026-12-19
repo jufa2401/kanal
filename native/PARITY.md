@@ -202,6 +202,11 @@ Phase UI-account, built and unit-tested on the host only (no TV, no real DR acco
   sent), a DR entry dated before it does not overwrite it, an entry without a date from DR does (as before). DR's history longer than
   the 300 titles kept: the newest 300. Positions are still reported as before. A title half-watched on the phone or dr.dk resumes on
   the TV with the toast "Fortsætter fra ...". Built, pending TV test (log: `resume: DR's watched map, N titles`)
+- [x] "Mere som dette" on detail pages (0.12.0, `core/src/related.rs`, `docs/account.md`): logged in, the page asks DR's
+  `/items/{uuid}/related` (a season asks about its series) and shows the answer as one more row under the page's own, without the
+  page's title and series, at most 24, posters when most are series or films. Logged out nothing is asked (DR answers 401) and no row
+  shows; an error or an empty answer hides it too, only the log says so. A page that has such a row from DR keeps its own. TV
+  detail view and desktop detail screen. Built, pending TV test (log: `detail <path>: related, N titles`; logged in only)
 
 ## Remaining gaps (what the web app does that the native app does not, yet)
 

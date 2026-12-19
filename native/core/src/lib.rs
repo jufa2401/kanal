@@ -33,6 +33,7 @@ pub mod panel;
 pub mod playstate;
 pub mod prefetch;
 pub mod qr;
+pub mod related;
 pub mod scrub;
 pub mod series;
 pub mod session;

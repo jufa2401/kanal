@@ -42,6 +42,7 @@ The user interface is in Danish, like DR's.
 - **Forside, Kategorier, Børn and Søg:** browse and search DR's catalogue.
 - **Konto:** log in with your DR account. **Se videre** and **Min liste** are your own, kept in sync with DR.
 - **Series:** Fortsæt on the programme page, episodes checked off as you watch them, an episode shelf in the player and the next episode after the current one.
+- **Mere som dette:** logged in, a row of related titles under a programme page.
 - **Min liste:** a plus/check button on the programme page adds or removes the title; **Markér som set / ikke set** on episodes and titles (held OK on the TV, right-click or `i` on the desktop).
 - **Playback:** resume where you stopped, subtitles and DR's accessibility versions, quality choice. **Scrubbing** moves a target marker in growing steps with a picture of the scene over it (decoded from DR's keyframe playlist), then makes one seek.
 - **TV:** made for the LG remote (arrows, OK, colour keys, GUIDE, CH +/–); with the Google TV remote setting a held OK opens the info panel.

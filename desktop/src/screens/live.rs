@@ -11,6 +11,7 @@ use kanal_core::live::Key as LiveKey;
 use kanal_core::live::nav::{LiveNav, NavEffect, PreviewCmd, SHELF_EDGE, SHELF_SHOWN, SHELF_STEP};
 use kanal_core::live::player as liveplay;
 use kanal_core::live::state::CHANNEL_KEYS;
+use kanal_core::livewatch::{self, Health, LiveGuard, Picture};
 use kanal_core::playstate;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -544,7 +545,15 @@ impl LiveScreen {
 pub struct LivePlayerScreen {
     index: usize,
     url: String,
-    tried_backup: bool,
+    /// The fallback ladder: the channel's stream, its master again, the backup, giving up (core, as on the TV)
+    ladder: liveplay::Ladder,
+    /// Every way the picture stops without an error (frozen, buffering for good, no picture, a live stream that
+    /// "ends"): loaded again, the second time within a minute the next stream
+    guard: LiveGuard,
+    /// Every stream failed: the channel is tried again by itself at this time (mono ms), as a stop and start would
+    retry_at: Option<u64>,
+    /// Automatic tries since the channel last played steadily
+    retries: u32,
     info_until: u64,
     problem: String,
     tuned_at: u64,
@@ -552,22 +561,135 @@ pub struct LivePlayerScreen {
     seen: String,
 }
 
+/// The player's state as the live guard reads it (a failure is the ladder's, not the guard's)
+fn picture_of(state: PlayState) -> Picture {
+    match state {
+        PlayState::Playing => Picture::Running,
+        PlayState::Paused => Picture::Paused,
+        PlayState::Buffering => Picture::Buffering,
+        PlayState::Ended => Picture::Ended,
+        PlayState::Loading | PlayState::Failed => Picture::Loading,
+    }
+}
+
 impl LivePlayerScreen {
     pub fn new(index: usize) -> LivePlayerScreen {
-        LivePlayerScreen { index, url: String::new(), tried_backup: false, info_until: 0, problem: String::new(), tuned_at: 0, state: PlayState::Loading, seen: String::new() }
+        LivePlayerScreen {
+            index,
+            url: String::new(),
+            ladder: liveplay::Ladder::new(),
+            guard: LiveGuard::default(),
+            retry_at: None,
+            retries: 0,
+            info_until: 0,
+            problem: String::new(),
+            tuned_at: 0,
+            state: PlayState::Loading,
+            seen: String::new(),
+        }
     }
 
+    /// A channel (a zap, the screen shown, Enter after giving up): its stream for the wishes from the top of the ladder.
+    /// The preview's stream goes on when it is the same (`Video::tune`).
     fn tune(&mut self, env: &mut Env, index: usize) {
         let Some(c) = env.live.state.channels.get(index).cloned() else { return };
         self.index = index;
-        self.url = stream_url(&c);
-        self.tried_backup = false;
-        self.problem.clear();
-        self.tuned_at = env.mono_ms;
+        self.ladder.reset();
+        self.guard.forget();
+        self.retries = 0;
         self.info_until = env.mono_ms + INFO_MS;
         eprintln!("kanal: live {}", c.title);
-        if let Err(e) = env.video.tune(&self.url) {
+        self.load_top(env, &c, false);
+    }
+
+    /// The channel's first stream (the ladder's top)
+    fn load_top(&mut self, env: &mut Env, c: &Channel, fresh: bool) {
+        let url = match self.ladder.tune(c, &playstate::live_wishes()) {
+            liveplay::Tune::Load(src) => src.url().to_string(),
+            liveplay::Tune::AlreadyTuned => stream_url(c),
+        };
+        self.start(env, url, fresh);
+    }
+
+    /// Plays `url`; `fresh`: loaded anew even when it is the address playing (a reload), else a preview of the same
+    /// stream goes on
+    fn start(&mut self, env: &mut Env, url: String, fresh: bool) {
+        self.url = url;
+        self.problem.clear();
+        self.retry_at = None;
+        self.tuned_at = env.mono_ms;
+        self.guard.reset();
+        let r = if fresh { env.video.play(&self.url, 0.0) } else { env.video.tune(&self.url) };
+        if let Err(e) = r {
             self.problem = e;
+        }
+    }
+
+    /// The stream failed or stalled again: the next of the channel's streams, else nothing plays and the channel is
+    /// tried again by itself after a while
+    fn step_on(&mut self, env: &mut Env) {
+        let Some(c) = env.live.state.channels.get(self.index).cloned() else { return };
+        match self.ladder.on_error(&c) {
+            liveplay::Step::Load { url, note, toast, .. } => {
+                eprintln!("kanal: live {}: {note}", c.title);
+                if let Some(t) = toast {
+                    env.act(Action::Toast(t));
+                }
+                self.start(env, url, true);
+            }
+            liveplay::Step::GiveUp => {
+                let wait = livewatch::retry_after_ms(self.retries);
+                eprintln!("kanal: live {}: every stream failed, trying again in {} s", c.title, wait / 1000);
+                env.video.stop();
+                self.retry_at = Some(env.mono_ms + wait);
+                self.problem = format!("{} · prøver igen om {} s · Enter: prøv nu", liveplay::GAVE_UP, wait / 1000);
+            }
+        }
+    }
+
+    /// Watches the picture: a stall loads the stream again, a failure goes down the ladder, a steady minute starts the
+    /// ladder over, and after giving up the channel is tried again when its time comes
+    fn watch(&mut self, env: &mut Env) {
+        let now = env.mono_ms;
+        let title = env.live.state.channels.get(self.index).map(|c| c.title.clone()).unwrap_or_default();
+        if let Some(at) = self.retry_at {
+            if now >= at
+                && let Some(c) = env.live.state.channels.get(self.index).cloned()
+            {
+                self.retries += 1;
+                eprintln!("kanal: live {title}: trying again by itself (try {})", self.retries);
+                self.ladder.reset();
+                self.guard.forget();
+                self.load_top(env, &c, true);
+            }
+            return;
+        }
+        if !self.problem.is_empty() {
+            return;
+        }
+        let position_ms = env.video.position().map(|s| (s.max(0.0) * 1000.0) as u64).unwrap_or(0);
+        match self.guard.tick(now, picture_of(self.state), position_ms) {
+            Some(Health::Steady) => {
+                if self.ladder.steady() || self.retries > 0 {
+                    eprintln!("kanal: live {title}: playing steadily again, the fallbacks start over");
+                }
+                self.retries = 0;
+            }
+            Some(Health::Stalled { kind, again: false }) => {
+                eprintln!("kanal: live {title}: {}, loading it again", kind.name());
+                let url = self.url.clone();
+                self.start(env, url, true);
+            }
+            Some(Health::Stalled { kind, again: true }) => {
+                eprintln!("kanal: live {title}: {} again within a minute, the next stream", kind.name());
+                self.step_on(env);
+            }
+            None => {
+                if self.state == PlayState::Failed && now.saturating_sub(self.tuned_at) > 800 {
+                    eprintln!("kanal: live {title}: the stream failed");
+                    self.step_on(env);
+                }
+            }
         }
     }
 }
@@ -580,19 +702,7 @@ impl Screen for LivePlayerScreen {
 
     fn update(&mut self, env: &mut Env) -> bool {
         self.state = env.video.state();
-        if self.state == PlayState::Failed && self.problem.is_empty() && env.mono_ms.saturating_sub(self.tuned_at) > 800 {
-            let backup = env.live.state.channels.get(self.index).map(|c| c.hls_backup.clone()).unwrap_or_default();
-            if !self.tried_backup && !backup.is_empty() {
-                // The fallback ladder's next rung: DR's backup stream
-                eprintln!("kanal: live: trying the backup stream");
-                self.tried_backup = true;
-                self.tuned_at = env.mono_ms;
-                let _ = env.video.play(&backup, 0.0);
-                self.url = backup;
-            } else {
-                self.problem = "Kanalen kan ikke afspilles lige nu".into();
-            }
-        }
+        self.watch(env);
         let sig = format!("{}|{:?}|{}|{}", env.mono_ms < self.info_until, self.state, self.problem, env.now_ms / 30_000);
         let changed = sig != self.seen;
         self.seen = sig;
@@ -605,6 +715,12 @@ impl Screen for LivePlayerScreen {
                 if let Some(i) = zap_target(env.live, self.index, if key == Key::Up { -1 } else { 1 }, env.now_ms) {
                     self.tune(env, i);
                 }
+                true
+            }
+            // Given up (or a load refused): Enter tries the channel again now
+            Key::Enter | Key::Space if !self.problem.is_empty() => {
+                let i = self.index;
+                self.tune(env, i);
                 true
             }
             Key::Enter | Key::Space | Key::Left | Key::Right => {

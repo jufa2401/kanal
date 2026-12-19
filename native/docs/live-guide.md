@@ -88,8 +88,10 @@ Needs a login (not logged in → open the account view, as `main.ts`). That reso
 
 ### `live::player` (live-player.ts decisions; the player is `media.rs`)
 `variant_for(channel, &Wishes)`, `stream_for` → `StreamSource::Direct(url)` (DR's subtitle/syn stream) or
-`Master { url, max_height }` (feeds `Cmd::Play`), `Ladder { tune, on_error }` (stream → adaptive master → backup →
-`GiveUp`; special stream fails → plain with toast "… virker ikke lige nu på X."), `on_stall(again)`,
+`Master { url, max_height }` (feeds `Cmd::Play`), `Ladder { tune, on_error, steady }` (stream → adaptive master → backup →
+`GiveUp`; every rung after the first is `Step::Load { adaptive: true }`, the master as it is; special stream fails → plain
+with toast "… virker ikke lige nu på X."; `steady` after a minute of clean picture puts the ladder back at the top, so
+failures hours apart do not add up to giving up), `on_stall(again)`,
 `zap_target(&state, current, ±1, now)` (skips off-air DRTV Ekstra), `osd(c, list, now, gave_up)` (info bar content),
 `menu_entries(c, variant, now_programme)`, `player_key(Key, gave_up, osd_shown, osd_asked)`. `Wishes` is a local stand-in
 for choices.ts: replace with the settings phase's type when it lands.
@@ -107,7 +109,8 @@ Files: `views/livehub.rs` (shared data + stream), `views/live.rs` (Live section)
   `tick_rev`) with what they last drew.
 - **`Tuner`** (pure, tested): the one stream. `tune` sends `Cmd::Play` (master + max height, or DR's subtitle/syn stream),
   nothing when the channel plays already; `on_status` walks `live::player::Ladder` on `fejl` (believed 1.5 s after the
-  load was sent, the media thread's status is stale before) and gives up with `Cmd::Stop`; `running` = picture reported
+  load was sent, the media thread's status is stale before) and gives up with `Cmd::Stop`, then tries the channel again by
+  itself after 5 s, 15 s, 30 s, then every minute (`livewatch::retry_after_ms`; OK tries at once); `running` = picture reported
   and 300 ms past the load. Wishes come from `playstate::wishes()` (converted to `live::player::Wishes`), a menu choice
   writes them back (`wish_subtitles` / `wish_access`), so live and on-demand share them.
 - **Video window**: a view sets `ctx.live.video = [x, y, w, h]` (zero = full screen); `app::run` moves the exported
@@ -125,9 +128,15 @@ Files: `views/livehub.rs` (shared data + stream), `views/live.rs` (Live section)
   `Action::Zap(i)` do the same.
 - **Actions** (`livehub::perform`): `WatchLive` pushes the player, `PlayOnDemand` / `StartOver` push `VodPlayerView`
   (`starting_at(0)` for "Se fra start"). Logged out, the login opens first (`Action::Play`, as the web app's `playItem` / `startOver`).
-- Ported in the gaps branch: the stall watch (`livewatch::StillWatch` in `Tuner::on_status`: frozen 4 s = reload at the live edge, again
-  within 60 s = the next stream; the media server's `currentTime` is read for live too, a stream with a position that never moves is never
-  a stall), `noteZap` timing (`zap DR1: 1234 ms (n, median)` in the log, `Tuner.perf`), hide/unhide (`lifecycle.rs`, docs/lifecycle-keys.md).
+- Stalls (`livewatch::LiveGuard` in `Tuner::on_status`, the desktop's `LivePlayerScreen` uses the same guard): frozen 4 s
+  (`StillWatch` on the media server's `currentTime`; a stream whose position never moves is never called frozen), buffering
+  12 s after it played (`bufferingStart`/`bufferingEnd`), no picture 20 s after the load, or a live stream that "ends" =
+  reload at the live edge as the adaptive master (`Cmd::Play { adaptive: true }`: a stall at the fixed top variant most
+  likely means the network cannot carry it); again within 60 s = the next stream. DR's live playlists hold only three 6 s
+  segments (18 s), so a player that falls behind loses its place and waits for ever: the reload is what a stop and start
+  by hand did. Log: `stall DR1: reload (frozen)`, `live position: first currentTime ...` (whether live reports a position),
+  `media event of an earlier load, ignored` (events of the load before, such as a Forside preview clip torn down for the
+  channel, no longer reach the new load's status). `noteZap` timing (`zap DR1: 1234 ms (n, median)` in the log, `Tuner.perf`), hide/unhide (`lifecycle.rs`, docs/lifecycle-keys.md).
   Not ported: the key-help place names.
 
 ## Live accessibility streams (checked live 2026-12-19, anonymous)

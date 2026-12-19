@@ -22,8 +22,10 @@ use std::time::{Duration, Instant};
 #[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum Cmd {
-    /// Live: the master playlist, the best variant up to max_height
-    Play { master: String, max_height: u32 },
+    /// Live: the master playlist, the best variant up to max_height; `adaptive`: the master as it is, the media server
+    /// choosing the variant as the network allows (after a stall or a failure: the fixed top variant may be too much
+    /// for the network, and DR's live window is only 18 s)
+    Play { master: String, max_height: u32, adaptive: bool },
     /// On demand: the address as it is (HLS master, MP4, TS variant); start_pos: milliseconds
     PlayVod { url: String, start_pos: u64 },
     /// A preview clip (`kanal_core::clip`): loaded like a title, muted before it plays (never played with sound:
@@ -70,6 +72,8 @@ pub struct Status {
     pub ended: bool,
     /// The address loaded with `PlayClip` (empty: what is loaded, if anything, is not a clip)
     pub clip: String,
+    /// The media server waits for data (between its `bufferingStart` and `bufferingEnd`)
+    pub buffering: bool,
 }
 
 impl Status {
@@ -84,6 +88,8 @@ impl Status {
 pub enum MediaEvent {
     LoadCompleted,
     VideoInfo,
+    BufferingStart,
+    BufferingEnd,
     /// Milliseconds
     CurrentTime(u64),
     /// Milliseconds; 0: not known (live streams say -1)
@@ -104,6 +110,10 @@ pub fn parse_event(text: &str) -> MediaEvent {
     let Some(obj) = v.as_object() else { return MediaEvent::Other };
     if obj.contains_key("loadCompleted") {
         MediaEvent::LoadCompleted
+    } else if obj.contains_key("bufferingStart") {
+        MediaEvent::BufferingStart
+    } else if obj.contains_key("bufferingEnd") {
+        MediaEvent::BufferingEnd
     } else if obj.contains_key("videoInfo") {
         MediaEvent::VideoInfo
     } else if let Some(e) = obj.get("error") {
@@ -129,6 +139,17 @@ pub fn parse_event(text: &str) -> MediaEvent {
     }
 }
 
+/// The load an event is about: its `mediaId`, at the top or in the event's own object (`{"error":{..,"mediaId":..}}`).
+/// None when it names none (`{"subscription":true}`)
+pub fn event_media_id(text: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(text).ok()?;
+    let obj = v.as_object()?;
+    if let Some(id) = obj.get("mediaId").and_then(|m| m.as_str()) {
+        return Some(id.to_string());
+    }
+    obj.values().find_map(|inner| inner.get("mediaId").and_then(|m| m.as_str()).map(str::to_string))
+}
+
 /// Folds an event into the status (position, duration, pause, end)
 pub fn apply_event(st: &mut Status, ev: &MediaEvent) {
     match ev {
@@ -140,6 +161,8 @@ pub fn apply_event(st: &mut Status, ev: &MediaEvent) {
             }
         }
         MediaEvent::Duration(ms) => st.duration_ms = *ms,
+        MediaEvent::BufferingStart => st.buffering = true,
+        MediaEvent::BufferingEnd => st.buffering = false,
         MediaEvent::EndOfStream => {
             st.ended = true;
             st.paused = false;
@@ -317,11 +340,24 @@ fn run(app_id: String, window_id: String, net: Net, cmds: Receiver<Cmd>, status:
     // A clip is loaded (muted, loops at its end); a clip was muted since the last title (the next one asks for its sound)
     let mut clip = false;
     let mut after_clip = false;
+    // A live load's first position update is logged (whether the media server reports `currentTime` for live decides
+    // whether a frozen picture can be seen: `livewatch`)
+    let mut live_load = false;
+    let mut position_seen = false;
     'outer: loop {
         // The media server's events, between commands
         luna.pump();
         let batch: Vec<String> = events.lock().unwrap().drain(..).collect();
         for e in batch {
+            // An event of the load before (the subscription is cancelled at the next load, but what the bus had queued
+            // still comes): a preview clip torn down for a live channel used to leave its unload error on the new
+            // load, which the live player then took for a failed stream ("Kanalen kan ikke afspilles" from Forside)
+            if let Some(id) = event_media_id(&e)
+                && media_id.as_deref() != Some(id.as_str())
+            {
+                crate::log(&format!("media event of an earlier load, ignored: {}", e.chars().take(160).collect::<String>()));
+                continue;
+            }
             let ev = parse_event(&e);
             match &ev {
                 MediaEvent::LoadCompleted => {
@@ -361,7 +397,11 @@ fn run(app_id: String, window_id: String, net: Net, cmds: Receiver<Cmd>, status:
                         s.error = text.clone();
                     });
                 }
-                MediaEvent::CurrentTime(_) => {
+                MediaEvent::CurrentTime(ms) => {
+                    if live_load && !position_seen {
+                        position_seen = true;
+                        crate::log(&format!("live position: first currentTime {ms} ms, {} ms after the load", zapped_at.elapsed().as_millis()));
+                    }
                     if let (Some(pos), Some(id)) = (retry_seek.take(), media_id.as_deref()) {
                         control("seek", id, &format!(",\"position\":{pos}"));
                     } else {
@@ -375,7 +415,7 @@ fn run(app_id: String, window_id: String, net: Net, cmds: Receiver<Cmd>, status:
                         control("play", id, "");
                     }
                 }
-                MediaEvent::Duration(_) | MediaEvent::EndOfStream | MediaEvent::Paused | MediaEvent::Playing => {
+                MediaEvent::Duration(_) | MediaEvent::EndOfStream | MediaEvent::Paused | MediaEvent::Playing | MediaEvent::BufferingStart | MediaEvent::BufferingEnd => {
                     crate::log(&format!("media event: {}", e.chars().take(160).collect::<String>()));
                     set(&status, |s| apply_event(s, &ev));
                 }
@@ -411,6 +451,7 @@ fn run(app_id: String, window_id: String, net: Net, cmds: Receiver<Cmd>, status:
                     set(&status, |s| {
                         s.state = "stoppet".into();
                         s.clip.clear();
+                        s.buffering = false;
                         s.vod = false;
                         s.paused = false;
                         s.ended = false;
@@ -487,12 +528,14 @@ fn run(app_id: String, window_id: String, net: Net, cmds: Receiver<Cmd>, status:
                 Cmd::Play { .. } | Cmd::PlayVod { .. } | Cmd::PlayClip { .. } => {
                     let t0 = Instant::now();
                     zapped_at = t0;
-                    let (target, live, max_height, from) = match &cmd {
-                        Cmd::Play { master, max_height } => (master.clone(), true, *max_height, 0),
-                        Cmd::PlayVod { url, start_pos } => (url.clone(), false, 0, *start_pos),
-                        Cmd::PlayClip { url } => (url.clone(), false, 0, 0),
+                    let (target, live, max_height, from, adaptive) = match &cmd {
+                        Cmd::Play { master, max_height, adaptive } => (master.clone(), true, *max_height, 0, *adaptive),
+                        Cmd::PlayVod { url, start_pos } => (url.clone(), false, 0, *start_pos, false),
+                        Cmd::PlayClip { url } => (url.clone(), false, 0, 0, false),
                         _ => unreachable!(),
                     };
+                    live_load = live;
+                    position_seen = false;
                     clip = matches!(cmd, Cmd::PlayClip { .. });
                     set(&status, |s| {
                         s.state = "indlæser".into();
@@ -507,6 +550,7 @@ fn run(app_id: String, window_id: String, net: Net, cmds: Receiver<Cmd>, status:
                         s.paused = false;
                         s.ended = false;
                         s.clip = if clip { target.clone() } else { String::new() };
+                        s.buffering = false;
                     });
                     if let Some(t) = sub.take() {
                         luna.cancel(t);
@@ -519,7 +563,10 @@ fn run(app_id: String, window_id: String, net: Net, cmds: Receiver<Cmd>, status:
                         unload(&id);
                     }
                     events.lock().unwrap().clear();
-                    let (uri, w, h, fps) = if live {
+                    let (uri, w, h, fps) = if live && adaptive {
+                        crate::log(&format!("live: the adaptive master {target}"));
+                        (target.clone(), 0, 0, 0.0)
+                    } else if live {
                         let variant = match variants.get(&target) {
                             Some(v) => Some(v.clone()),
                             None => net.text(&target).ok().and_then(|text| {
@@ -621,6 +668,23 @@ mod tests {
         assert_eq!(parse_event(r#"{"paused":true}"#), MediaEvent::Paused);
         assert_eq!(parse_event(r#"{"paused":false}"#), MediaEvent::Other);
         assert_eq!(parse_event(r#"{"playing":true}"#), MediaEvent::Playing);
+        assert_eq!(parse_event(r#"{"bufferingStart":{"mediaId":"_x"}}"#), MediaEvent::BufferingStart);
+        assert_eq!(parse_event(r#"{"bufferingEnd":{"mediaId":"_x"}}"#), MediaEvent::BufferingEnd);
+        let mut st = Status::default();
+        apply_event(&mut st, &MediaEvent::BufferingStart);
+        assert!(st.buffering);
+        apply_event(&mut st, &MediaEvent::BufferingEnd);
+        assert!(!st.buffering);
+    }
+
+    #[test]
+    fn the_load_an_event_is_about() {
+        assert_eq!(event_media_id(r#"{"errorCode":0,"returnValue":true,"mediaId":"_a"}"#).as_deref(), Some("_a"));
+        assert_eq!(event_media_id(r#"{"error":{"errorCode":104,"mediaId":"_b","errorText":"x"}}"#).as_deref(), Some("_b"));
+        assert_eq!(event_media_id(r#"{"currentTime":{"currentTime":4558,"mediaId":"_c"}}"#).as_deref(), Some("_c"));
+        assert_eq!(event_media_id(r#"{"subscription":true}"#), None);
+        assert_eq!(event_media_id(r#"{"currentTime":1200}"#), None);
+        assert_eq!(event_media_id("not json"), None);
     }
 
     #[test]

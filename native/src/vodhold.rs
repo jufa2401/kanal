@@ -21,7 +21,7 @@ mod tests {
         note_cmd(&Cmd::Pause);
         note_cmd(&Cmd::Seek(10));
         assert!(global().is_held());
-        note_cmd(&Cmd::Play { master: "x".into(), max_height: 720 });
+        note_cmd(&Cmd::Play { master: "x".into(), max_height: 720, adaptive: false });
         assert!(!global().is_held());
         global().leave("1", 5000, true, false, false, 0);
         note_cmd(&Cmd::Stop);

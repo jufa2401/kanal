@@ -318,3 +318,15 @@ RSS is ~450 MB (macOS: ~130 MB; the NVIDIA Vulkan driver's mappings are most of 
 - Keys into the window over SSH: `ydotoold` (the user must be in the `input` group) + `ydotool key 106:1 106:0`, only while
   `WAYLAND_DEBUG` shows the app's `wl_keyboard.enter` last (else they land in another app). GNOME refuses
   D-Bus screenshots, so what the picture looks like needs a person's eyes.
+
+### Buffering and live stalls (Linux)
+
+GStreamer leaves buffering to the application. `gst.rs` used to note `BUFFERING` messages without acting on them, so
+when hlsdemux2's queue ran dry the pipeline stayed PLAYING, its clock ran on, every frame after the gap was late and
+waylandsink dropped them all: a picture that stood still (sound going on) until the channel was stopped and started by
+hand. It now does what GstPlay does (`buffering_cb`): below 100 % the pipeline goes to PAUSED (shown as "Buffer …",
+not as the user's pause), at 100 % back to PLAYING, never for a source that is live in GStreamer's sense (NO_PREROLL; an
+HLS stream is not one). The full-screen live player watches the picture with core's `livewatch::LiveGuard`, as the TV
+does: frozen 4 s, buffering 12 s, no picture 20 s or the stream "ended" = loaded again at the live edge, again within a
+minute = the next stream (core's `Ladder`), and after the last stream it tries again by itself (5 s, 15 s, 30 s, then
+every minute; Enter tries at once). DR's live playlists hold only 18 s (three 6 s segments).

@@ -175,8 +175,10 @@ pub enum Tune {
 /// What the player does when a stream fails or stalls twice
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Step {
-    /// Load this address directly; `note` says which (for the log); `toast` tells the user
-    Load { url: String, note: &'static str, toast: Option<String> },
+    /// Load this address; `note` says which (for the log); `toast` tells the user. `adaptive`: the master as it is,
+    /// the player choosing the variant as the network allows (every rung after the first: a stream that failed or froze
+    /// at a fixed top variant may have lacked the bandwidth for it)
+    Load { url: String, note: &'static str, toast: Option<String>, adaptive: bool },
     /// Nothing plays: no frozen picture left behind; the next try tunes again
     GiveUp,
 }
@@ -223,6 +225,16 @@ impl Ladder {
         Tune::Load(stream_for(c, variant, wishes.quality_height))
     }
 
+    /// The stream has played without trouble for a while (`livewatch::STEADY_MS`): the next failure starts down the
+    /// ladder from the top again instead of going on from where the last one left it. Without this, failures hours apart
+    /// added up and an evening's third one gave up. The variant stays (a broken subtitle stream is not tried again).
+    /// True when there was anything to forget.
+    pub fn steady(&mut self) -> bool {
+        let had = self.attempt > 0;
+        self.attempt = 0;
+        had
+    }
+
     /// Stopped (or the app went to the background): the next tune loads again
     pub fn reset(&mut self) {
         self.tuned.clear();
@@ -241,15 +253,16 @@ impl Ladder {
                 url: c.hls.clone(),
                 note: "plain stream",
                 toast: Some(format!("{what} virker ikke lige nu på {}.", c.title)),
+                adaptive: true,
             };
         }
         if self.attempt == 0 {
             self.attempt = 1;
-            return Step::Load { url: c.hls.clone(), note: "next stream", toast: None };
+            return Step::Load { url: c.hls.clone(), note: "next stream", toast: None, adaptive: true };
         }
         if self.attempt == 1 && !c.hls_backup.is_empty() {
             self.attempt = 2;
-            return Step::Load { url: c.hls_backup.clone(), note: "backup stream", toast: None };
+            return Step::Load { url: c.hls_backup.clone(), note: "backup stream", toast: None, adaptive: true };
         }
         self.tuned.clear();
         self.gave_up = true;
@@ -479,8 +492,8 @@ mod tests {
         let c = dr1();
         let mut l = Ladder::new();
         l.tune(&c, &Wishes::default());
-        assert_eq!(l.on_error(&c), Step::Load { url: c.hls.clone(), note: "next stream", toast: None });
-        assert_eq!(l.on_error(&c), Step::Load { url: c.hls_backup.clone(), note: "backup stream", toast: None });
+        assert_eq!(l.on_error(&c), Step::Load { url: c.hls.clone(), note: "next stream", toast: None, adaptive: true });
+        assert_eq!(l.on_error(&c), Step::Load { url: c.hls_backup.clone(), note: "backup stream", toast: None, adaptive: true });
         assert_eq!(l.on_error(&c), Step::GiveUp);
         assert!(l.gave_up);
         // Tuning again starts over
@@ -511,7 +524,8 @@ mod tests {
             Step::Load {
                 url: "https://h/master".into(),
                 note: "plain stream",
-                toast: Some("Oplæste undertekster og synstolkning virker ikke lige nu på DR1syn.".into())
+                toast: Some("Oplæste undertekster og synstolkning virker ikke lige nu på DR1syn.".into()),
+                adaptive: true,
             }
         );
         assert_eq!(l.variant, Some(Variant::Standard));
@@ -526,6 +540,28 @@ mod tests {
         }
         // Next failure continues down the ladder from attempt 1: the backup
         assert!(matches!(l.on_error(&c), Step::Load { note: "backup stream", .. }));
+    }
+
+    #[test]
+    fn a_steady_stream_starts_the_ladder_over() {
+        let c = dr1();
+        let mut l = Ladder::new();
+        l.tune(&c, &Wishes::default());
+        assert!(!l.steady(), "nothing to forget at the top");
+        assert!(matches!(l.on_error(&c), Step::Load { note: "next stream", .. }));
+        assert!(matches!(l.on_error(&c), Step::Load { note: "backup stream", .. }));
+        // An hour on the backup without trouble: the next failure is a first one again, not the end
+        assert!(l.steady());
+        assert_eq!(l.attempt, 0);
+        assert!(matches!(l.on_error(&c), Step::Load { note: "next stream", .. }));
+        assert!(!l.gave_up);
+        // The variant a failed special stream fell back from is not tried again
+        let s = syn_channel();
+        let mut l = Ladder::new();
+        l.tune(&s, &Wishes { access: Access::Syn, ..Wishes::default() });
+        l.on_error(&s);
+        l.steady();
+        assert_eq!(l.variant, Some(Variant::Standard));
     }
 
     #[test]

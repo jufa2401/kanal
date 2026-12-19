@@ -10,9 +10,10 @@
 //! are the same stream in a different place on screen (`LiveState::video`), so going full screen from the preview
 //! loads nothing: `handoff` tells the shell not to stop the stream between the two screens.
 //!
-//! A picture that stands still for four seconds is loaded again at the live edge (`livewatch::StillWatch`, on the media
-//! server's `currentTime`; a stream that reports none is never called stalled), and the first picture of each zap is timed
-//! in the log (`zap DR1: 1234 ms`, `noteZap`).
+//! A picture that stops without an error is loaded again at the live edge (`livewatch::LiveGuard`: frozen four seconds
+//! on the media server's `currentTime`, buffering 12 s, no picture 20 s, a live stream that "ends"), the second time
+//! within a minute goes on to the next stream, and after the last stream the tuner tries again by itself; the first
+//! picture of each zap is timed in the log (`zap DR1: 1234 ms`, `noteZap`).
 
 use crate::api::catalog::{Images, Item};
 use crate::api::playback as pb;
@@ -22,7 +23,7 @@ use crate::danish_time::now_ms;
 use crate::jobs::{Jobs, Pending};
 use crate::live::actions::{ProgrammeAction, ProgrammeItem};
 use crate::live::player::{self as lp, Ladder, StreamSource, Tune};
-use crate::livewatch::{PerfLog, StillWatch};
+use crate::livewatch::{Health, LiveGuard, PerfLog, Picture};
 use crate::live::state::{LIVE_START_MS, LiveState as Data, next_tick_delay};
 use crate::media::{Cmd, Status};
 use crate::playstate;
@@ -115,15 +116,22 @@ pub struct Tuner {
     pub playing: Option<usize>,
     sent_ms: u64,
     max_height: u32,
-    /// Every stream failed (full screen: OK tries again)
+    /// The wishes of the last tune (an automatic try after giving up tunes with them)
+    wishes: lp::Wishes,
+    /// Every stream failed (full screen: OK tries again at once; the tuner tries again by itself at `retry_at`)
     pub gave_up: bool,
-    /// What was last loaded (a stall loads it again), and when the zap started and for which channel (`noteZap`)
-    last_load: Option<(String, u32)>,
+    retry_at: Option<u64>,
+    /// Automatic tries since the channel last played steadily
+    retries: u32,
+    /// What was last loaded (a stall loads it again: address, height, adaptive), and when the zap started and for
+    /// which channel (`noteZap`)
+    last_load: Option<(String, u32, bool)>,
     zap: Option<(String, u64)>,
     /// The key press that caused the zap came this long before it (ms), for the start-up timing line
     zap_lead_ms: u64,
-    /// A picture that stands still is loaded again at the live edge (live-player.ts `watchStill`)
-    still: StillWatch,
+    /// Every way the picture stops without an error (frozen, buffering, no picture, the stream "ended"): loaded again
+    /// at the live edge (live-player.ts `watchStill`, `livewatch::LiveGuard`)
+    guard: LiveGuard,
     pub perf: PerfLog,
 }
 
@@ -139,8 +147,8 @@ fn zap_times(lead_ms: u64, st: &Status) -> crate::starttiming::StartTimes {
     }
 }
 
-fn play(url: &str, max_height: u32) -> Cmd {
-    Cmd::Play { master: url.to_string(), max_height }
+fn play(url: &str, max_height: u32, adaptive: bool) -> Cmd {
+    Cmd::Play { master: url.to_string(), max_height, adaptive }
 }
 
 impl Tuner {
@@ -151,28 +159,40 @@ impl Tuner {
     /// The channel's stream for the wishes, unless it plays already: the command to send
     pub fn tune(&mut self, data: &Data, index: usize, wishes: &lp::Wishes, now: u64) -> Option<Cmd> {
         let c = data.channels.get(index)?;
-        // Something else had the media server (or it was stopped): load again
+        // Something else had the media server (or it was stopped): load again, and nothing of the last channel's
+        // troubles counts
         if self.playing != Some(index) {
             self.ladder.reset();
+            self.guard.forget();
+            self.retries = 0;
+            self.retry_at = None;
         }
+        self.wishes = *wishes;
         match self.ladder.tune(c, wishes) {
             Tune::AlreadyTuned => None,
             Tune::Load(src) => {
-                self.playing = Some(index);
-                self.sent_ms = now;
-                self.gave_up = false;
-                self.max_height = wishes.quality_height;
-                let (url, height) = match &src {
-                    StreamSource::Direct(u) => (u.as_str(), wishes.quality_height),
-                    StreamSource::Master { url, max_height } => (url.as_str(), *max_height),
-                };
-                self.last_load = Some((url.to_string(), height));
+                let cmd = self.load(index, &src, now);
                 self.zap = Some((c.title.clone(), now));
                 self.zap_lead_ms = crate::starttiming::key_lead_ms();
-                self.still.reset();
-                Some(play(url, height))
+                Some(cmd)
             }
         }
+    }
+
+    /// A tune's load: the channel's first stream (the best variant of its master, or DR's own subtitle/syn stream)
+    fn load(&mut self, index: usize, src: &StreamSource, now: u64) -> Cmd {
+        self.playing = Some(index);
+        self.sent_ms = now;
+        self.gave_up = false;
+        self.retry_at = None;
+        self.max_height = self.wishes.quality_height;
+        let (url, height) = match src {
+            StreamSource::Direct(u) => (u.as_str(), self.wishes.quality_height),
+            StreamSource::Master { url, max_height } => (url.as_str(), *max_height),
+        };
+        self.last_load = Some((url.to_string(), height, false));
+        self.guard.reset();
+        play(url, height, false)
     }
 
     /// The same channel loaded again (a subtitle or access choice, OK after giving up)
@@ -186,8 +206,10 @@ impl Tuner {
     pub fn stop(&mut self) -> Option<Cmd> {
         self.ladder.reset();
         self.gave_up = false;
+        self.retry_at = None;
+        self.retries = 0;
         self.zap = None;
-        self.still.reset();
+        self.guard.forget();
         self.playing.take().map(|_| Cmd::Stop)
     }
 
@@ -196,57 +218,110 @@ impl Tuner {
         self.playing.is_some() && !self.gave_up && now.saturating_sub(self.sent_ms) >= RUN_GATE_MS && st.state == "spiller" && st.picture_ms.is_some()
     }
 
-    /// The media server's state: the first picture of a zap is timed (`noteZap`); a picture that stands still is loaded
-    /// again at the live edge, and again within a minute goes on to the next stream (live-player.ts `stalled`); a stream
-    /// that failed makes way for the next of the channel's streams, or the player gives up (`gave_up`)
+    /// The media server's status as the live guard reads it. The status is stale for a moment after a load (the
+    /// media thread is still unloading the last one): loading until then.
+    fn picture(&self, st: &Status, now: u64) -> Picture {
+        if now.saturating_sub(self.sent_ms) < RUN_GATE_MS {
+            Picture::Loading
+        } else if st.paused || st.state == "pause" {
+            Picture::Paused
+        } else if st.state == "slut" || st.ended {
+            Picture::Ended
+        } else if st.buffering && st.picture_ms.is_some() {
+            Picture::Buffering
+        } else if self.running(st, now) {
+            Picture::Running
+        } else {
+            Picture::Loading
+        }
+    }
+
+    /// The media server's state: the first picture of a zap is timed (`noteZap`); a picture that stops without an
+    /// error (`LiveGuard`: frozen, buffering for good, no picture, a live stream that "ended") is loaded again at the
+    /// live edge as the adaptive master, and again within a minute goes on to the next stream (live-player.ts
+    /// `stalled`); a stream that failed makes way for the next of the channel's streams. After the last one the player
+    /// gives up (`gave_up`, nothing plays), and tries again by itself after a while (`livewatch::retry_after_ms`),
+    /// as a stop and start by hand would. A stream that has played steadily for a minute starts the ladder over.
     pub fn on_status(&mut self, data: &Data, st: &Status, now: u64) -> Option<Retune> {
-        let index = self.playing.filter(|_| !self.gave_up)?;
-        let running = self.running(st, now);
-        if running
-            && let Some((title, at)) = self.zap.take() {
-                crate::log(&self.perf.note_zap(&title, now.saturating_sub(at)));
-                crate::log(&crate::starttiming::start_line(&title, &zap_times(self.zap_lead_ms, st)));
+        let index = self.playing?;
+        if self.gave_up {
+            return self.try_again(data, index, now);
+        }
+        let title = data.channels.get(index).map(|c| c.title.clone()).unwrap_or_default();
+        if self.running(st, now)
+            && let Some((zap_title, at)) = self.zap.take()
+        {
+            crate::log(&self.perf.note_zap(&zap_title, now.saturating_sub(at)));
+            crate::log(&crate::starttiming::start_line(&zap_title, &zap_times(self.zap_lead_ms, st)));
+        }
+        match self.guard.tick(now, self.picture(st, now), st.position_ms) {
+            Some(Health::Steady) => {
+                if self.ladder.steady() || self.retries > 0 {
+                    crate::log(&format!("live {title}: playing steadily again, the fallbacks start over"));
+                }
+                self.retries = 0;
             }
-        if let Some(again) = self.still.tick(now, running && !st.paused, st.position_ms) {
-            let title = data.channels.get(index).map(|c| c.title.clone()).unwrap_or_default();
-            if again {
+            Some(Health::Stalled { kind, again: true }) => {
                 // The reload did not help: the next stream, as an error does
                 let r = self.step_on(data, index, now);
                 let what = match &r {
                     Some(Retune { cmd: Cmd::Stop, .. }) => "gave up",
                     _ => "next stream",
                 };
-                crate::log(&self.perf.note_stall(&title, what));
+                crate::log(&self.perf.note_stall(&title, &format!("{what} ({})", kind.name())));
                 return r;
             }
-            // The same stream again (its variant and fallback step kept), not a zap
-            crate::log(&self.perf.note_stall(&title, "reload"));
-            let (url, height) = self.last_load.clone()?;
-            self.sent_ms = now;
-            self.still.reset();
-            return Some(Retune { cmd: play(&url, height), toast: None });
+            Some(Health::Stalled { kind, again: false }) => {
+                // The same stream again at the live edge (its fallback step kept, not a zap), as the adaptive master: a
+                // stall at the fixed top variant is most likely a network that cannot carry it
+                crate::log(&self.perf.note_stall(&title, &format!("reload ({})", kind.name())));
+                let (url, height, _) = self.last_load.clone()?;
+                self.last_load = Some((url.clone(), height, true));
+                self.sent_ms = now;
+                self.guard.reset();
+                return Some(Retune { cmd: play(&url, height, true), toast: None });
+            }
+            None => {}
         }
         if now.saturating_sub(self.sent_ms) < FAIL_GATE_MS || !(st.state == "fejl" || !st.error.is_empty()) {
             return None;
         }
-        let c = data.channels.get(index)?;
-        crate::log(&format!("live {}: {} (state {})", c.title, st.error, st.state));
+        crate::log(&format!("live {title}: {} (state {})", st.error, st.state));
         self.step_on(data, index, now)
     }
 
-    /// The stream failed (or stalled again): the next of the channel's streams, else give up
+    /// Given up: the channel tuned again from its first stream once `retry_at` has come
+    fn try_again(&mut self, data: &Data, index: usize, now: u64) -> Option<Retune> {
+        if self.retry_at.is_none_or(|at| now < at) {
+            return None;
+        }
+        let c = data.channels.get(index)?;
+        self.retries += 1;
+        crate::log(&format!("live {}: trying again by itself (try {})", c.title, self.retries));
+        self.ladder.reset();
+        let wishes = self.wishes;
+        match self.ladder.tune(c, &wishes) {
+            Tune::Load(src) => Some(Retune { cmd: self.load(index, &src, now), toast: None }),
+            Tune::AlreadyTuned => None,
+        }
+    }
+
+    /// The stream failed (or stalled again): the next of the channel's streams, else give up (and try again later)
     fn step_on(&mut self, data: &Data, index: usize, now: u64) -> Option<Retune> {
         let c = data.channels.get(index)?;
-        self.still.reset();
+        self.guard.reset();
         match self.ladder.on_error(c) {
-            lp::Step::Load { url, note, toast } => {
+            lp::Step::Load { url, note, toast, adaptive } => {
                 crate::log(&format!("live {}: {note}", c.title));
                 self.sent_ms = now;
-                self.last_load = Some((url.clone(), self.max_height));
-                Some(Retune { cmd: play(&url, self.max_height), toast })
+                self.last_load = Some((url.clone(), self.max_height, adaptive));
+                Some(Retune { cmd: play(&url, self.max_height, adaptive), toast })
             }
             lp::Step::GiveUp => {
                 self.gave_up = true;
+                let wait = crate::livewatch::retry_after_ms(self.retries);
+                self.retry_at = Some(now + wait);
+                crate::log(&format!("live {}: every stream failed, trying again in {} s", c.title, wait / 1000));
                 Some(Retune { cmd: Cmd::Stop, toast: None })
             }
         }
@@ -600,9 +675,10 @@ mod tests {
         let w = lp::Wishes::default();
         let first = t.tune(&d, 0, &w, 100);
         match &first {
-            Some(Cmd::Play { master, max_height }) => {
+            Some(Cmd::Play { master, max_height, adaptive }) => {
                 assert_eq!(master, &d.channels[0].hls);
                 assert_eq!(*max_height, 1080);
+                assert!(!adaptive, "a zap starts at the best variant");
             }
             other => panic!("{other:?}"),
         }
@@ -642,13 +718,14 @@ mod tests {
         // Plays and moves for 3 s, then freezes
         let (at, r) = watch(&mut t, &d, 500, 30_000, |n| playing_at(n.min(3000))).expect("a stall");
         assert!((7000..=9500).contains(&at), "after about four frozen seconds: {at}");
+        assert!(matches!(&r.cmd, Cmd::Play { adaptive: true, .. }), "reloaded as the adaptive master: {:?}", r.cmd);
         assert_eq!(master(Some(r.cmd)), first, "the same stream again at the live edge");
         assert_eq!(r.toast, None);
-        assert!(t.perf.stalls.iter().any(|s| s.1 == "reload"));
+        assert!(t.perf.stalls.iter().any(|s| s.1 == "reload (frozen)"), "{:?}", t.perf.stalls);
         // The reload loads (no picture), then plays and freezes again within a minute
         assert_eq!(watch(&mut t, &d, at + 250, at + 2000, |_| status("indlæser", None, "")), None);
         let (at2, r2) = watch(&mut t, &d, at + 2250, at + 40_000, |n| playing_at(1000 + (n - at - 2250).min(2000))).expect("a second stall");
-        assert!(t.perf.stalls.iter().any(|s| s.1 == "next stream" || s.1 == "gave up"), "{:?}", t.perf.stalls);
+        assert!(t.perf.stalls.iter().any(|s| s.1.starts_with("next stream") || s.1.starts_with("gave up")), "{:?}", t.perf.stalls);
         assert!(matches!(r2.cmd, Cmd::Play { .. }), "the ladder's next stream is loaded (the adaptive master): {at2}");
     }
 
@@ -759,6 +836,77 @@ mod tests {
         // OK tries again from the first stream
         assert!(t.retune(&d, 0, &lp::Wishes::default(), 9500).is_some());
         assert!(!t.gave_up);
+    }
+
+    #[test]
+    fn after_giving_up_the_tuner_tries_again_by_itself_waiting_longer_each_time() {
+        let mut d = data();
+        d.channels[0].hls_backup.clear();
+        let mut t = Tuner::new();
+        t.tune(&d, 0, &lp::Wishes::default(), 0);
+        let fail = status("fejl", None, "Failed To Load");
+        // Fails: the adaptive master, then nothing left
+        let gave_up_at = |t: &mut Tuner, from: u64| -> u64 {
+            let mut now = from;
+            loop {
+                if let Some(r) = t.on_status(&d, &fail, now)
+                    && r.cmd == Cmd::Stop
+                {
+                    return now;
+                }
+                now += 250;
+                assert!(now < from + 60_000, "never gave up");
+            }
+        };
+        let mut at = gave_up_at(&mut t, 0);
+        for wait in [5_000, 15_000, 30_000, 60_000] {
+            assert!(t.gave_up);
+            assert_eq!(t.on_status(&d, &fail, at + wait - 250), None, "not before {wait} ms");
+            let r = t.on_status(&d, &fail, at + wait).expect("a try");
+            assert_eq!(master(Some(r.cmd.clone())), d.channels[0].hls, "from the first stream");
+            assert!(matches!(r.cmd, Cmd::Play { adaptive: false, .. }));
+            assert!(!t.gave_up);
+            at = gave_up_at(&mut t, at + wait);
+        }
+        // Leaving the channel ends the tries
+        t.stop();
+        assert_eq!(t.on_status(&d, &fail, at + 120_000), None);
+    }
+
+    #[test]
+    fn a_minute_of_steady_picture_starts_the_ladder_and_the_tries_over() {
+        let mut d = data();
+        d.channels[0].hls_backup = "https://x/backup.m3u8".into();
+        let mut t = Tuner::new();
+        t.tune(&d, 0, &lp::Wishes::default(), 0);
+        let fail = status("fejl", None, "x");
+        // Two failures: on the backup
+        t.on_status(&d, &fail, 2000).unwrap();
+        let r = t.on_status(&d, &fail, 4000).unwrap();
+        assert_eq!(master(Some(r.cmd)), "https://x/backup.m3u8");
+        // The backup plays for over a minute
+        assert!(watch(&mut t, &d, 4500, 70_000, playing_at).is_none());
+        // An hour later it fails: the ladder starts over (the plain master), it does not give up
+        let r = t.on_status(&d, &fail, 3_600_000).unwrap();
+        assert_eq!(master(Some(r.cmd)), d.channels[0].hls);
+        assert!(!t.gave_up);
+    }
+
+    #[test]
+    fn buffering_that_does_not_end_or_the_end_of_a_live_stream_reload_it() {
+        let d = data();
+        let mut t = Tuner::new();
+        t.tune(&d, 0, &lp::Wishes::default(), 0);
+        let buffering = |n: u64| Status { buffering: n >= 5000, ..playing_at(n.min(5000)) };
+        let (at, r) = watch(&mut t, &d, 500, 40_000, buffering).expect("a stall");
+        assert!((17_000..=18_000).contains(&at), "12 s after the buffering began: {at}");
+        assert!(matches!(r.cmd, Cmd::Play { adaptive: true, .. }));
+        assert!(t.perf.stalls.iter().any(|s| s.1 == "reload (buffering too long)"), "{:?}", t.perf.stalls);
+        // The reload plays, then the media server says the stream ended (within a minute: the next stream)
+        let ended = |n: u64| if n < at + 5000 { playing_at(n) } else { Status { state: "slut".into(), ended: true, ..playing_at(n) } };
+        let (_, r) = watch(&mut t, &d, at + 250, at + 20_000, ended).expect("the end");
+        assert!(matches!(r.cmd, Cmd::Play { adaptive: true, .. }));
+        assert!(t.perf.stalls.iter().any(|s| s.1 == "next stream (stream ended)"), "{:?}", t.perf.stalls);
     }
 
     #[test]

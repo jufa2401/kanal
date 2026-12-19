@@ -169,6 +169,12 @@ pub struct GstPlayer {
     window_rect: VideoRect,
     /// The decoder of the current pipeline is reported to `decoder::note`
     decoder_noted: bool,
+    /// The app wants the picture to run (not paused by the user)
+    target_playing: bool,
+    /// The pipeline is paused by `poll_events` because its buffer ran low; it goes on at 100 %
+    buffering_paused: bool,
+    /// The source is live in GStreamer's sense (NO_PREROLL; an HLS stream is not): buffering is not paused for
+    is_live: bool,
 }
 
 impl GstPlayer {
@@ -185,7 +191,21 @@ impl GstPlayer {
         let vs = window.viewport_size();
         let window_rect = VideoRect { x: 0.0, y: 0.0, w: f32::from(vs.width).max(1.0), h: f32::from(vs.height).max(1.0) };
         holder.resize(window_rect)?;
-        Ok(GstPlayer { display, holder, pipeline: None, sink: None, tracker: StateTracker::default(), state: PlayState::Loading, error: None, rect: None, window_rect, decoder_noted: false })
+        Ok(GstPlayer {
+            display,
+            holder,
+            pipeline: None,
+            sink: None,
+            tracker: StateTracker::default(),
+            state: PlayState::Loading,
+            error: None,
+            rect: None,
+            window_rect,
+            decoder_noted: false,
+            target_playing: false,
+            buffering_paused: false,
+            is_live: false,
+        })
     }
 
     /// The hardware decoders' ranks for the next pipeline (`decoder::hw_rank`: the Videoafkodning setting, overridden
@@ -248,7 +268,10 @@ impl Player for GstPlayer {
         let (pipeline, sink) = self.make_pipeline(url)?;
         // The render rectangle's position (see `Holder::commit`)
         self.holder.commit();
-        pipeline.set_state(gst::State::Playing).map_err(|e| format!("cannot play: {e}"))?;
+        let started = pipeline.set_state(gst::State::Playing).map_err(|e| format!("cannot play: {e}"))?;
+        self.is_live = started == gst::StateChangeSuccess::NoPreroll;
+        self.target_playing = true;
+        self.buffering_paused = false;
         self.pipeline = Some(pipeline);
         self.sink = Some(sink);
         self.tracker = StateTracker::default();
@@ -259,12 +282,18 @@ impl Player for GstPlayer {
     }
 
     fn play(&mut self) {
-        if let Some(p) = &self.pipeline {
+        self.target_playing = true;
+        // Paused for buffering: it goes on by itself at 100 %
+        if let Some(p) = &self.pipeline
+            && !self.buffering_paused
+        {
             let _ = p.set_state(gst::State::Playing);
         }
     }
 
     fn pause(&mut self) {
+        self.target_playing = false;
+        self.buffering_paused = false;
         if let Some(p) = &self.pipeline {
             let _ = p.set_state(gst::State::Paused);
         }
@@ -309,31 +338,49 @@ impl Player for GstPlayer {
                     self.error = Some(format!("{} ({})", e.error(), e.debug().map(|d| d.to_string()).unwrap_or_default()));
                 }
                 MessageView::Eos(_) => self.state = PlayState::Ended,
-                MessageView::Buffering(b) if self.state != PlayState::Failed => {
-                    if b.percent() < 100 {
-                        self.state = PlayState::Buffering;
+                // GStreamer leaves buffering to the application: a pipeline that keeps PLAYING while hlsdemux2's queue
+                // is empty lets the clock run on, so every frame after the gap is late and the video sink drops them
+                // all (the picture stood still with the sound going on). As GstPlay does (`buffering_cb`): pause below
+                // 100 % and play again at 100 %, never for a live source in GStreamer's sense (HLS is not one).
+                MessageView::Buffering(b) if self.state != PlayState::Failed && !self.is_live => {
+                    let percent = b.percent();
+                    if percent < 100 {
+                        if self.target_playing && !self.buffering_paused {
+                            self.buffering_paused = true;
+                            let _ = pipeline.set_state(gst::State::Paused);
+                        }
+                        if self.target_playing {
+                            self.state = PlayState::Buffering;
+                        }
+                    } else if self.buffering_paused {
+                        self.buffering_paused = false;
+                        if self.target_playing {
+                            let _ = pipeline.set_state(gst::State::Playing);
+                        }
                     }
                 }
                 MessageView::StateChanged(s) if msg.src() == Some(pipeline.upcast_ref::<gst::Object>()) => match s.current() {
                     gst::State::Playing => self.state = PlayState::Playing,
-                    gst::State::Paused if self.state == PlayState::Playing => self.state = PlayState::Paused,
+                    // Paused for buffering is buffering, not the user's pause
+                    gst::State::Paused if self.state == PlayState::Playing && !self.buffering_paused => self.state = PlayState::Paused,
                     _ => {}
                 },
                 _ => {}
             }
         }
-        if self.state == PlayState::Buffering && pipeline.current_state() == gst::State::Playing {
+        if self.state == PlayState::Buffering && !self.buffering_paused && pipeline.current_state() == gst::State::Playing {
             let rendered = self.stats().rendered_frames.unwrap_or(0);
             if rendered > 0 {
                 self.state = PlayState::Playing;
             }
         }
         // What playbin3 picked, for the Videoafkodning row's "I brug" line (the decoder is plugged in once it is Playing)
-        if self.state == PlayState::Playing && !self.decoder_noted {
-            if let Some(d) = self.decoder() {
-                decoder::note(&d);
-                self.decoder_noted = true;
-            }
+        if self.state == PlayState::Playing
+            && !self.decoder_noted
+            && let Some(d) = self.decoder()
+        {
+            decoder::note(&d);
+            self.decoder_noted = true;
         }
         self.tracker.update(self.state, self.error.clone(), &mut out);
         self.holder.flush();
@@ -399,6 +446,8 @@ impl Player for GstPlayer {
             let _ = p.set_state(gst::State::Null);
         }
         self.sink = None;
+        self.target_playing = false;
+        self.buffering_paused = false;
     }
 }
 

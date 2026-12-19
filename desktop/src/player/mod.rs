@@ -1,14 +1,18 @@
 //! Video playback behind one trait, so the UI does not care which player draws the frames.
 //!
 //! Each OS uses its own player (docs/video.md): AVFoundation (AVPlayer + AVPlayerLayer) on macOS, GStreamer
-//! (playbin3 + waylandsink on a subsurface of the window) on Linux. Both put the video *under* the GPUI
-//! window's content: GPUI's window is transparent, the app leaves a hole where the video goes and draws its OSD and
-//! subtitles over it.
+//! (playbin3) on Linux and Windows. GStreamer's picture goes to a [`VideoOut`]: waylandsink on a subsurface of the
+//! window on Linux (`wayland_out.rs`), the Windows output in `win_video.rs`. All of them put the video *under* the
+//! GPUI window's content: GPUI's window is transparent, the app leaves a hole where the video goes and draws its OSD
+//! and subtitles over it.
 
 #[cfg(target_os = "macos")]
 mod avf;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 mod gst;
+#[cfg(target_os = "linux")]
+mod wayland_out;
+// TODO(win_video): `#[cfg(target_os = "windows")] mod win_video;` once it lands (gst.rs constructs `WinVideo`)
 
 use gpui_kit::Window;
 
@@ -61,6 +65,21 @@ pub struct VideoRect {
     pub y: f32,
     pub w: f32,
     pub h: f32,
+}
+
+/// Where a pipeline's picture goes: the platform's video sink and the surface it draws on, under GPUI's UI
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+pub trait VideoOut {
+    /// A video sink for a new pipeline, already set up to draw on this output
+    fn make_sink(&mut self) -> Result<gstreamer::Element, String>;
+    /// The video's area in the window, logical px (None: no video area; hide it)
+    fn set_rect(&mut self, rect: Option<VideoRect>);
+    /// The window's content size, logical px, every render
+    fn set_window_size(&mut self, w: f32, h: f32);
+    /// Called once per poll of the bus (Wayland: commit and flush the holder)
+    fn tick(&mut self) {}
+    /// The pipeline was stopped (the sink is gone)
+    fn stopped(&mut self) {}
 }
 
 /// What the player reports about playback quality (None = the backend cannot tell)
@@ -154,9 +173,9 @@ pub trait Player {
 pub fn create(window: &Window) -> Result<Box<dyn Player>, String> {
     #[cfg(target_os = "macos")]
     return avf::AvPlayer::new(window).map(|p| Box::new(p) as Box<dyn Player>);
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     return gst::GstPlayer::new(window).map(|p| Box::new(p) as Box<dyn Player>);
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
     {
         let _ = window;
         Err("no video player on this OS".into())
@@ -165,15 +184,23 @@ pub fn create(window: &Window) -> Result<Box<dyn Player>, String> {
 
 /// The address the OS's player plays an AES-128 HLS master from. AVPlayer decrypts DR's AES-128 itself. GStreamer's
 /// hlsdemux2 (1.28.9) also decrypts DR's *clear* init section (its `EXT-X-MAP` comes before the `EXT-X-KEY`) with the
-/// segment key, rejects it ("Invalid PKCS7 padding") and stalls at Loading, so on Linux the stream goes through
-/// kanal-core's decrypting proxy (127.0.0.1), as on the TV; if it cannot start, the address as it is.
+/// segment key, rejects it ("Invalid PKCS7 padding") and stalls at Loading, so on Linux and Windows (the same
+/// GStreamer) the stream goes through kanal-core's decrypting proxy (127.0.0.1), as on the TV; if it cannot start,
+/// the address as it is.
 pub fn aes128_url(master: &str) -> String {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     match kanal_core::hlsproxy::url_for(master) {
         Ok(url) => return url,
         Err(e) => eprintln!("kanal: hlsproxy: {e}; playing the address directly"),
     }
     master.to_string()
+}
+
+/// Before anything else in `main` (no other thread yet): on Windows, points GStreamer at the runtime bundled beside
+/// kanal.exe (`gst::use_bundled_runtime`); nothing elsewhere
+pub fn prepare_runtime() {
+    #[cfg(target_os = "windows")]
+    gst::use_bundled_runtime();
 }
 
 /// Turns polled player states into change events (both backends poll their player)

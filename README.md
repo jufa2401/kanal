@@ -17,7 +17,7 @@ There are no screenshots here: every screen shows DR's programme artwork, channe
 | | App | For | Status |
 |---|---|---|---|
 | [`native/`](native) | **Kanal** for TV (`kanal-tv` 0.11.0, app id `dk.kanal.tv`) | LG webOS TVs with root (Homebrew Channel) | In daily use on one LG CX (webOS 5.6.2); webosbrew's SDL3 on the GPU, the TV's SDL2 as fallback |
-| [`desktop/`](desktop) | **Kanal** (`kanal` 0.9.0, bundle id `dk.kanal.desktop`) | macOS 12+ (AVPlayer); Wayland Linux (GStreamer) | macOS in daily use; Linux runs on one GNOME/NVIDIA PC (see Tested on) |
+| [`desktop/`](desktop) | **Kanal** (`kanal` 0.9.0, bundle id `dk.kanal.desktop`) | macOS 12+ (AVPlayer); Wayland Linux (GStreamer); Windows 10/11 x86_64 (GStreamer, experimental) | macOS in daily use; Linux runs on one GNOME/NVIDIA PC (see Tested on); Windows is built on CI only, never run on Windows hardware |
 | [`native/core/`](native/core) | `kanal-core` | both apps | DR's API, HLS, subtitles, login, settings, programme progress, live guide, scrub previews |
 
 What is done, what was tested where and what is still open: [native/PARITY.md](native/PARITY.md) (TV) and
@@ -53,7 +53,7 @@ The user interface is in Danish, like DR's.
 
 The [GitHub releases](https://github.com/jufa2401/kanal/releases) carry the TV app (tag `tv-v<version>`) and, from TV
 0.12.2 / desktop 0.10.2 on, the desktop app's distribution builds for macOS (Apple silicon) and Linux (x86_64) beside it,
-each with a `.sha256`. You can also build any of them yourself ([Build from source](#build-from-source)).
+each with a `.sha256` (from the first tag after the Windows build was added, also an experimental Windows x86_64 zip). You can also build any of them yourself ([Build from source](#build-from-source)).
 
 ### LG webOS TV (rooted)
 
@@ -99,6 +99,15 @@ release notes name (a recent distribution), else build it yourself. Data: `~/.lo
 (an earlier build's dir is copied at the first start, the login included); log: `~/.local/state/dk.kanal.desktop/kanal.log`
 when started from the launcher. `cargo packager --release --formats deb,appimage` is configured in
 [desktop/Cargo.toml](desktop/Cargo.toml) but has never been run.
+
+### Windows (experimental)
+
+Built by GitHub Actions ([`.github/workflows/build-windows.yml`](.github/workflows/build-windows.yml)) and not yet run
+on Windows hardware: expect rough edges. Download `Kanal-<version>-windows-x86_64.zip` from the release (or the
+workflow run's artifact), unzip the whole folder anywhere and run `kanal.exe`; it carries GStreamer's runtime beside
+the exe, nothing else to install. It is not code-signed, so SmartScreen warns the first time: More info › Run anyway.
+F11 toggles full screen. Data: `%APPDATA%\dk.kanal.desktop`; log and GStreamer's plugin cache:
+`%LOCALAPPDATA%\dk.kanal.desktop`; the key that seals the DR login: the Credential Manager. No media keys yet.
 
 ## Build from source
 
@@ -150,7 +159,8 @@ cross-builds the distribution IPK (the steps above), and creates the GitHub rele
 Homebrew Channel shows the update). The build needs the repository secret `KANAL_DR_CLIENT_ID` (the DR client id above);
 `gh secret set KANAL_DR_CLIENT_ID -R jufa2401/kanal`.
 
-The desktop builds are added to that release by hand (bump `version` in `desktop/Cargo.toml` first), both the
+The Windows zip is attached by [`.github/workflows/build-windows.yml`](.github/workflows/build-windows.yml) on the same
+tag. The macOS and Linux desktop builds are added to that release by hand (bump `version` in `desktop/Cargo.toml` first), both the
 distribution variant (`--no-default-features --features h264-cisco`) with `KANAL_DR_CLIENT_ID` set:
 
 ```sh
@@ -179,6 +189,21 @@ Vulkan, fontconfig, freetype and GStreamer. `scripts/bundle.sh` checks that the 
 `KANAL_SIGNING_KEYCHAIN`) if set, else ad hoc. `scripts/remote-build.sh` is an optional helper that builds on another
 machine over ssh (`KANAL_BUILD_HOST`). Personal settings like these can live in a `kanal-local.env` next to the checkout
 (the scripts source it if present; never committed).
+
+**Windows (experimental)**: Rust's MSVC toolchain (Visual Studio Build Tools with the C++ workload) and GStreamer's
+MSVC x86_64 installer from [gstreamer.freedesktop.org](https://gstreamer.freedesktop.org/data/pkg/windows/) (1.28,
+the "Runtime and development headers" type, into `C:\gstreamer\1.0\msvc_x86_64`). Then, in PowerShell:
+
+```powershell
+$env:PKG_CONFIG_PATH = "C:\gstreamer\1.0\msvc_x86_64\lib\pkgconfig"   # and C:\gstreamer\1.0\msvc_x86_64\bin on PATH
+cd desktop
+cargo build --release --no-default-features --features h264-cisco
+cargo test --release --no-default-features --features h264-cisco
+pwsh scripts/package-windows.ps1   # -> dist\Kanal-<version>-windows-x86_64.zip, GStreamer's runtime beside kanal.exe
+```
+
+`pkg-config` comes with GStreamer's development files, or from `choco install pkgconfiglite`. The CI workflow does
+exactly this on every push to `feat/windows` and on each `tv-v*` tag, which it attaches the zip and its `.sha256` to.
 
 ### Which H.264 decoder for the scrub preview
 

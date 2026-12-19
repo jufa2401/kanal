@@ -8,7 +8,8 @@ mpv-owned window) were dropped before they were prototyped, so there are no numb
 | OS | Player | Where the frames go |
 |---|---|---|
 | macOS | AVFoundation: `AVPlayer` + `AVPlayerLayer` (objc2-av-foundation 0.3.2) — `src/player/avf.rs` | an `NSView` hosting the `AVPlayerLayer`, added to the window's `contentView` **below** GPUI's view |
-| Linux (Wayland) | GStreamer `playbin3` (hlsdemux2) + `waylandsink` (gstreamer-rs 0.25) — `src/player/gst.rs` | a `wl_subsurface` "holder" **below** GPUI's `wl_surface`; waylandsink draws in a subsurface of the holder |
+| Linux (Wayland) | GStreamer `playbin3` (hlsdemux2) + `waylandsink` (gstreamer-rs 0.25) — `src/player/gst.rs`, `src/player/wayland_out.rs` | a `wl_subsurface` "holder" **below** GPUI's `wl_surface`; waylandsink draws in a subsurface of the holder |
+| Windows (experimental) | the same GStreamer `playbin3` — `src/player/gst.rs`; the video output in `src/player/win_video.rs` | under GPUI's window content (see "Windows" below) |
 
 The scrub preview's keyframes are the one place where the app decodes video itself: DR's I-frame playlist entries are decoded
 by OpenH264 in `kanal-core` (`thumbs`, software, on a worker), the same on both OSes, while all playback stays with the
@@ -215,7 +216,7 @@ after launch, % of one core:
 
 RSS is ~450 MB (macOS: ~130 MB; the NVIDIA Vulkan driver's mappings are most of the difference).
 
-- **Videoafkodning (Indstillinger, Linux only): Automatisk / Grafikkort / Processor.** Stored as
+- **Videoafkodning (Indstillinger, Linux and Windows): Automatisk / Grafikkort / Processor.** Stored as
   `desktop.videoDecoder` (`auto` | `hardware` | `software`; `desktop/src/decoder.rs`), read each time a video starts
   (the ranks are in GStreamer's global registry, so `GstPlayer::make_pipeline` sets them again for every pipeline): a
   change applies from the next video. **Automatisk (the default)**: H.264 in software (`avdec_h264`) on NVIDIA, because
@@ -349,3 +350,40 @@ stays on H.264 I-frame playlists (OpenH264). Tested on Linux with Apple's HEVC e
 Sound: playbin3's `mute` is the PulseAudio/PipeWire stream's mute, which the sound server remembers per app
 (module-stream-restore), so one muted preview clip left every later stream of Kanal muted. Each load starts with sound and
 the wanted mute is set again whenever the pipeline reaches PLAYING.
+
+## Windows (experimental)
+
+Windows plays with the **same GStreamer player as Linux** (`src/player/gst.rs`: playbin3, hlsdemux2, the buffering,
+seek and mute handling, the Videoafkodning ranks, AES-128 through kanal-core's proxy, `player::aes128_url`). Only the
+picture's way to the screen differs: `GstPlayer` hands the sink and its surface to a `VideoOut`
+(`src/player/mod.rs`): `make_sink` for each pipeline, `set_rect` (the video area, logical px), `set_window_size` every
+render, `tick` once per bus poll and `stopped`. Linux's is `wayland_out.rs` (the holder subsurface and waylandsink,
+unchanged); Windows' is `win_video.rs` (`WinVideo`). Until that lands the Windows build uses a stand-in output, a
+`fakesink` with `sync=true` (`NoPicture` in gst.rs, marked `TODO(win_video)`): sound plays and states, buffering and
+the position behave, but no picture shows.
+
+**Decoders.** The hardware decoders playbin3 is steered to are Direct3D 12 and 11 (`d3d12h264dec`, `d3d12h265dec`,
+`d3d12av1dec`, `d3d11h264dec`, `d3d11h265dec`, `d3d11av1dec`: DXVA, any GPU vendor), then NVIDIA's CUDA NVDEC
+(`nvh264dec` …), in that order (`HW_DECODERS`, `prefer_rank`); software is FFmpeg's `avdec_*`. The Videoafkodning row
+works as on Linux and names them "Grafikkort (Direct3D 12 + Direct3D 11 + …)". Automatisk takes only `nvh264dec` out,
+as on Linux; whether D3D11/D3D12 on an NVIDIA card hold it in P2 the way NVDEC does was not measured. HEVC/AV1 are
+detected from the decoders present, unchanged (`hls::set_decodes`).
+
+**The runtime beside the exe.** The zip (`scripts/package-windows.ps1`, built by `.github/workflows/build-windows.yml`)
+holds GStreamer's official MSVC x86_64 runtime (1.28.x from gstreamer.freedesktop.org): every `bin/*.dll` next to
+`kanal.exe` (the Windows loader looks there first, also for the plugins' own dependencies), `lib/gstreamer-1.0` (the
+plugins), `lib/gio/modules` (glib-networking: TLS, without which hlsdemux2's libsoup cannot fetch HTTPS),
+`libexec/gstreamer-1.0` (the plugin scanner), `etc/` and `share/licenses`. GStreamer would look for its plugins at
+`<gstreamer-1.0-0.dll's folder>/../lib/gstreamer-1.0`, which from beside the exe points out of the folder, so
+`gst::use_bundled_runtime` (the first thing `main` does, before any thread) sets, when those folders exist:
+`GST_PLUGIN_SYSTEM_PATH_1_0` and `GST_PLUGIN_PATH_1_0` (only the bundled plugins, never an installed GStreamer's),
+`GST_PLUGIN_SCANNER_1_0`, `GIO_MODULE_DIR`, `GST_REGISTRY_1_0` (`%LOCALAPPDATA%\dk.kanal.desktop\gstreamer-1.0\`, as
+the folder may be read-only) and puts the exe's folder first on `PATH` (for the scanner, a child process). A build run
+from `target\` finds none of those folders and uses the GStreamer on `PATH`. GStreamer's own OpenH264 (compiled from
+source) and x264 are left out of the zip. CI checks that `playbin3` and `hlsdemux2` load from the packaged plugins;
+nobody has played a stream on real Windows hardware yet.
+
+**Window.** Windows keeps its own title bar (a transparent one would hide it, and the app does not mark its own
+caption for Windows' hit test); F11 and Ctrl+Q as on Linux. The display is kept awake while a video plays
+(`keepawake`: SetThreadExecutionState). No media keys or Now Playing yet (souvlaki needs the window's HWND at start).
+A release build has no console; opened from Explorer it logs to `%LOCALAPPDATA%\dk.kanal.desktop\kanal.log`.

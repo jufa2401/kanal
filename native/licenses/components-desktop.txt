@@ -75,7 +75,20 @@ texts are in part 3).
 
 On macOS the app links Apple's system frameworks (AVFoundation, AppKit, Metal and others) and the system's libc++; on
 Linux it uses the system's GStreamer (LGPL-2.1-or-later), Wayland, Vulkan and fontconfig libraries, dynamically. None of
-them is contained in or redistributed with the macOS bundle. The Linux packages (cargo packager deb/appimage) are
-configured but have never been built; an AppImage would bundle GStreamer and its plugins, and its notices and the
-corresponding source of the LGPL parts must then be added to this file. The app bundles no fonts and no artwork of
-DR's; its icons are our own drawing.
+them is contained in or redistributed with the macOS bundle or the Linux tarball. The Linux packages (cargo packager
+deb/appimage) are configured but have never been built; an AppImage would bundle GStreamer and its plugins, and its
+notices and the corresponding source of the LGPL parts must then be added to this file. On Windows the app links the
+system's DLLs (Direct3D, the Credential Manager and others). The app bundles no fonts and no artwork of DR's; its icons
+are our own drawing.
+
+## GStreamer runtime in the Windows package (experimental)
+
+The Windows zip (desktop/scripts/package-windows.ps1) contains, next to kanal.exe, the GStreamer project's own MSVC
+x86_64 runtime as published at https://gstreamer.freedesktop.org/data/pkg/windows/ (the version is named in SOURCE.txt
+in the zip): its DLLs, plugins (lib/gstreamer-1.0), GIO modules (glib-networking) and libexec helpers, unmodified and
+loaded dynamically. GStreamer and most of its dependencies (GLib, libsoup, FFmpeg's libav and others) are under the
+GNU LGPL, version 2.1 or later; the rest under their own free licences, whose texts are in share/licenses in the zip.
+Their corresponding source is the release's source tarballs at https://gstreamer.freedesktop.org/src/ and the build
+recipes of GStreamer's Cerbero (https://gitlab.freedesktop.org/gstreamer/cerbero) for that version. Being separate
+DLLs, they can be replaced with another build of the same GStreamer version. The package leaves out GStreamer's
+OpenH264 (compiled from source) and x264 plugins and libraries.

@@ -1,172 +1,102 @@
-//! Linux (Wayland): GStreamer playbin3 (hlsdemux2, hardware decoders preferred) drawing with waylandsink into a
-//! subsurface tree that sits *below* GPUI's window surface, on GPUI's own wl_display.
-//!
-//! waylandsink embeds by creating a subsurface of the surface it is given, and Wayland stacks a new subsurface
-//! above its parent, which would cover GPUI's OSD. So the app makes its own "holder" subsurface (a black buffer
-//! the size of the window, as macOS's black view) placed below GPUI's surface and gives *that* to waylandsink,
-//! with the video area as the sink's render rectangle: the whole video subtree then composites under the UI,
-//! GPUI's transparent pixels show it, and what GPUI leaves unpainted elsewhere is black, not the desktop. Frames go decoder -> compositor
-//! (dmabuf or shm) with no copy through the app.
+//! GStreamer playbin3 (hlsdemux2, hardware decoders preferred) on Linux and Windows. The picture goes to the
+//! platform's [`VideoOut`], which keeps it *below* GPUI's window content: on Linux waylandsink on a subsurface under
+//! GPUI's surface (`wayland_out.rs`), on Windows the output in `win_video.rs`. Everything else (buffering, seeking,
+//! sound, the decoder choice, AES-128 through core's proxy) is the same on both.
 //!
 //! Run on a Linux PC (CachyOS, GNOME 51 Wayland, NVIDIA 580, GStreamer 1.28.9): DR1 1080p50 and AES-128 on demand
 //! (through core's proxy: `super::aes128_url`) play with nvh264dec, 0 dropped frames (docs/video.md "Linux").
-
-use std::ffi::c_void;
-use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd};
+//! Windows builds on CI (GStreamer's MSVC runtime bundled beside kanal.exe, `use_bundled_runtime`) and has not been
+//! run on real Windows hardware yet.
 
 use gstreamer as gst;
-use gstreamer::glib;
 use gstreamer::prelude::*;
-use gstreamer_video::prelude::*;
-use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
-use wayland_backend::client::{Backend, ObjectId};
-use wayland_client::globals::{GlobalListContents, registry_queue_init};
-use wayland_client::protocol::{
-    wl_buffer::WlBuffer, wl_compositor::WlCompositor, wl_region::WlRegion, wl_registry::WlRegistry, wl_shm,
-    wl_shm::WlShm, wl_shm_pool::WlShmPool, wl_subcompositor::WlSubcompositor, wl_subsurface::WlSubsurface,
-    wl_surface::WlSurface,
-};
-use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, delegate_noop};
 
 use crate::decoder::{self, HwRank};
-use super::{PlayState, Player, PlayerEvent, Seek, StateTracker, Stats, VideoRect};
-
-#[link(name = "gstwayland-1.0")]
-unsafe extern "C" {
-    fn gst_wl_display_handle_context_new(display: *mut c_void) -> *mut gst::ffi::GstContext;
-}
+use super::{PlayState, Player, PlayerEvent, Seek, StateTracker, Stats, VideoOut, VideoRect};
 
 /// Hardware decoders that playbin3 should pick over libav when present (NVIDIA NVDEC, VA-API)
+#[cfg(target_os = "linux")]
 const HW_DECODERS: &[&str] = &["nvh264dec", "nvh265dec", "nvav1dec", "vah264dec", "vah265dec", "vaav1dec"];
+/// Hardware decoders that playbin3 should pick over libav when present, the most wanted first: Direct3D 12 and 11
+/// (DXVA: any GPU vendor), then NVIDIA's CUDA NVDEC. GStreamer ranks them in this order itself; `prefer_rank` keeps it.
+#[cfg(target_os = "windows")]
+const HW_DECODERS: &[&str] = &[
+    "d3d12h264dec",
+    "d3d12h265dec",
+    "d3d12av1dec",
+    "d3d11h264dec",
+    "d3d11h265dec",
+    "d3d11av1dec",
+    "nvh264dec",
+    "nvh265dec",
+    "nvav1dec",
+];
 
-struct WlState;
-
-impl Dispatch<WlRegistry, GlobalListContents> for WlState {
-    fn event(_: &mut Self, _: &WlRegistry, _: <WlRegistry as Proxy>::Event, _: &GlobalListContents, _: &Connection, _: &QueueHandle<Self>) {}
-}
-delegate_noop!(WlState: ignore WlCompositor);
-delegate_noop!(WlState: ignore WlSubcompositor);
-delegate_noop!(WlState: ignore WlSurface);
-delegate_noop!(WlState: ignore WlSubsurface);
-delegate_noop!(WlState: ignore WlRegion);
-delegate_noop!(WlState: ignore WlShm);
-delegate_noop!(WlState: ignore WlShmPool);
-delegate_noop!(WlState: ignore WlBuffer);
-
-/// The holder subsurface under GPUI's surface
-struct Holder {
-    conn: Connection,
-    queue: EventQueue<WlState>,
-    compositor: WlCompositor,
-    shm: WlShm,
-    surface: WlSurface,
-    sub: WlSubsurface,
-    buffer: Option<WlBuffer>,
-    size: (i32, i32),
+/// The rank of a wanted hardware decoder (`HW_DECODERS[i]`): above libav. Linux: one rank for all (a machine has
+/// NVDEC or VA-API, and nvh264dec's own PRIMARY + 1 is beaten either way). Windows: one step per place in the list,
+/// so D3D12 still goes before D3D11 when both exist (GStreamer's own ranks have it so).
+fn prefer_rank(i: usize) -> gst::Rank {
+    if cfg!(target_os = "windows") { gst::Rank::PRIMARY + 10 + (HW_DECODERS.len() - i) as i32 } else { gst::Rank::PRIMARY + 10 }
 }
 
-impl Holder {
-    fn new(display: *mut c_void, parent: *mut c_void) -> Result<Self, String> {
-        // SAFETY: GPUI's wl_display lives as long as the app; the backend only borrows it
-        let backend = unsafe { Backend::from_foreign_display(display.cast()) };
-        let conn = Connection::from_backend(backend);
-        let (globals, queue) = registry_queue_init::<WlState>(&conn).map_err(|e| format!("wayland registry: {e}"))?;
-        let qh = queue.handle();
-        let compositor: WlCompositor = globals.bind(&qh, 4..=6, ()).map_err(|e| format!("wl_compositor: {e}"))?;
-        let subcompositor: WlSubcompositor = globals.bind(&qh, 1..=1, ()).map_err(|e| format!("wl_subcompositor: {e}"))?;
-        let shm: WlShm = globals.bind(&qh, 1..=1, ()).map_err(|e| format!("wl_shm: {e}"))?;
-        // SAFETY: GPUI's window handle is its live wl_surface proxy
-        let parent_id = unsafe { ObjectId::from_ptr(WlSurface::interface(), parent.cast()) }.map_err(|e| format!("GPUI surface: {e:?}"))?;
-        let parent = WlSurface::from_id(&conn, parent_id).map_err(|e| format!("GPUI surface: {e:?}"))?;
-
-        let surface = compositor.create_surface(&qh, ());
-        let sub = subcompositor.get_subsurface(&surface, &parent, &qh, ());
-        sub.place_below(&parent);
-        sub.set_desync();
-        // Clicks and keys go to GPUI, never to the video
-        let region = compositor.create_region(&qh, ());
-        surface.set_input_region(Some(&region));
-        region.destroy();
-        let mut h = Holder { conn, queue, compositor, shm, surface, sub, buffer: None, size: (0, 0) };
-        h.flush();
-        Ok(h)
+/// Windows: GStreamer's runtime is bundled beside kanal.exe (`bin/*.dll` next to it, `lib/gstreamer-1.0`,
+/// `lib/gio/modules`, `libexec/gstreamer-1.0`; desktop/scripts/package-windows.ps1). GStreamer finds its plugins
+/// relative to gstreamer-1.0-0.dll (`<dll dir>/../lib/gstreamer-1.0`), which beside the exe points out of the folder,
+/// so the paths are set here, before `gst::init` and before any other thread runs (main calls this first):
+/// - the plugins: only the bundled ones (`GST_PLUGIN_SYSTEM_PATH_1_0`; a GStreamer installed on the machine is not mixed in)
+/// - the plugin scanner (a child process, which finds the DLLs through PATH)
+/// - GIO's modules: glib-networking's TLS, without which hlsdemux2's HTTPS downloads (libsoup) fail
+/// - the plugin registry: a writable per-user file, not one beside the exe
+///
+/// Nothing is set when the folders are not there (a development build run with GStreamer's installer on PATH).
+#[cfg(target_os = "windows")]
+pub fn use_bundled_runtime() {
+    let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.to_path_buf())) else { return };
+    let plugins = dir.join("lib").join("gstreamer-1.0");
+    if !plugins.is_dir() {
+        return;
     }
-
-    /// A black buffer the size of the window (the letterbox colour, and it maps the tree), at the window's top left
-    fn resize(&mut self, win: VideoRect) -> Result<(), String> {
-        let (w, h) = (win.w.round().max(1.0) as i32, win.h.round().max(1.0) as i32);
-        self.sub.set_position(0, 0);
-        if (w, h) != self.size {
-            let bytes = w * h * 4;
-            // A fresh memfd reads as zeros: XRGB 0 is black, so no mapping is needed
-            let fd = unsafe { libc::memfd_create(c"kanal-video-holder".as_ptr(), libc::MFD_CLOEXEC) };
-            if fd < 0 {
-                return Err("memfd_create failed".into());
-            }
-            let fd = unsafe { OwnedFd::from_raw_fd(fd) };
-            if unsafe { libc::ftruncate(fd.as_raw_fd(), bytes as libc::off_t) } != 0 {
-                return Err("ftruncate failed".into());
-            }
-            let qh = self.queue.handle();
-            let pool = self.shm.create_pool(fd.as_fd(), bytes, &qh, ());
-            let buffer = pool.create_buffer(0, w, h, w * 4, wl_shm::Format::Xrgb8888, &qh, ());
-            pool.destroy();
-            self.surface.attach(Some(&buffer), 0, 0);
-            self.surface.damage_buffer(0, 0, w, h);
-            if let Some(old) = self.buffer.replace(buffer) {
-                old.destroy();
-            }
-            self.size = (w, h);
+    let mut set: Vec<(&str, std::ffi::OsString)> = vec![
+        ("GST_PLUGIN_SYSTEM_PATH_1_0", plugins.clone().into_os_string()),
+        ("GST_PLUGIN_PATH_1_0", plugins.into_os_string()),
+    ];
+    let scanner = dir.join("libexec").join("gstreamer-1.0").join("gst-plugin-scanner.exe");
+    if scanner.is_file() {
+        set.push(("GST_PLUGIN_SCANNER_1_0", scanner.into_os_string()));
+    }
+    let gio = dir.join("lib").join("gio").join("modules");
+    if gio.is_dir() {
+        set.push(("GIO_MODULE_DIR", gio.into_os_string()));
+    }
+    if let Some(local) = dirs::data_local_dir() {
+        let registry = local.join(crate::APP_ID).join("gstreamer-1.0");
+        let _ = std::fs::create_dir_all(&registry);
+        set.push(("GST_REGISTRY_1_0", registry.join(format!("registry.{}.bin", std::env::consts::ARCH)).into_os_string()));
+    }
+    // The exe's folder first on PATH: the plugin scanner (libexec) and anything GStreamer spawns load the same DLLs
+    let mut path = vec![dir.clone()];
+    path.extend(std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect::<Vec<_>>()).unwrap_or_default());
+    if let Ok(p) = std::env::join_paths(path) {
+        set.push(("PATH", p));
+    }
+    for (k, v) in set {
+        // SAFETY: main calls this before it starts any thread (GPUI, the jobs) or reads the environment elsewhere
+        unsafe { std::env::set_var(k, &v) };
+        if k != "PATH" {
+            eprintln!("kanal: {k}={}", v.to_string_lossy());
         }
-        self.surface.commit();
-        self.flush();
-        Ok(())
-    }
-
-    /// Applies what waylandsink queued on the holder: `set_render_rectangle` moves the sink's area subsurface with
-    /// `wl_subsurface.set_position`, which is the *parent's* (the holder's) state and takes effect only when the
-    /// holder commits. Without this the video stayed at the holder's top left (the Live box drawn over the channel
-    /// list) until the window was next resized.
-    fn commit(&mut self) {
-        self.surface.commit();
-        self.flush();
-    }
-
-    fn flush(&mut self) {
-        let _ = self.queue.dispatch_pending(&mut WlState);
-        let _ = self.conn.flush();
-    }
-
-    fn ptr(&self) -> usize {
-        self.surface.id().as_ptr() as usize
-    }
-}
-
-impl Drop for Holder {
-    fn drop(&mut self) {
-        self.sub.destroy();
-        self.surface.destroy();
-        if let Some(b) = self.buffer.take() {
-            b.destroy();
-        }
-        let _ = &self.compositor;
-        let _ = self.conn.flush();
     }
 }
 
 pub struct GstPlayer {
-    display: *mut c_void,
-    holder: Holder,
+    /// Where the picture goes (the video sink and its surface)
+    out: Box<dyn VideoOut>,
     pipeline: Option<gst::Element>,
+    /// The current pipeline's video sink, for the stats
     sink: Option<gst::Element>,
     tracker: StateTracker,
     state: PlayState,
     error: Option<String>,
-    rect: Option<VideoRect>,
-    /// The whole window (the holder's size): also the sink's render rectangle until the screen gives one
-    /// (waylandsink fails its first frame with "Window has no size set" without a rectangle, and a title can load
-    /// before the next render passes its video rect)
-    window_rect: VideoRect,
     /// The decoder of the current pipeline is reported to `decoder::note`
     decoder_noted: bool,
     /// The app wants the picture to run (not paused by the user)
@@ -201,25 +131,18 @@ impl GstPlayer {
         let (hevc, av1) = (takes("video/x-h265"), takes("video/x-av1"));
         kanal_core::hls::set_decodes(kanal_core::hls::Decodes { hevc: !hevc.is_empty(), av1: !av1.is_empty() });
         eprintln!("kanal: decoders: HEVC [{}], AV1 [{}]", hevc.join(" "), av1.join(" "));
-        let wh = HasWindowHandle::window_handle(window).map_err(|e| e.to_string())?;
-        let RawWindowHandle::Wayland(w) = wh.as_raw() else { return Err("not a Wayland window".into()) };
-        let dh = HasDisplayHandle::display_handle(window).map_err(|e| e.to_string())?;
-        let RawDisplayHandle::Wayland(d) = dh.as_raw() else { return Err("not a Wayland display".into()) };
-        let display = d.display.as_ptr();
-        let mut holder = Holder::new(display, w.surface.as_ptr())?;
-        let vs = window.viewport_size();
-        let window_rect = VideoRect { x: 0.0, y: 0.0, w: f32::from(vs.width).max(1.0), h: f32::from(vs.height).max(1.0) };
-        holder.resize(window_rect)?;
+        #[cfg(target_os = "linux")]
+        let out: Box<dyn VideoOut> = Box::new(super::wayland_out::WaylandOut::new(window)?);
+        // TODO(win_video): `Box::new(super::win_video::WinVideo::new(window)?)` once it lands, in place of NoPicture
+        #[cfg(target_os = "windows")]
+        let out: Box<dyn VideoOut> = Box::new(NoPicture::new(window));
         Ok(GstPlayer {
-            display,
-            holder,
+            out,
             pipeline: None,
             sink: None,
             tracker: StateTracker::default(),
             state: PlayState::Loading,
             error: None,
-            rect: None,
-            window_rect,
             decoder_noted: false,
             target_playing: false,
             buffering_paused: false,
@@ -236,11 +159,11 @@ impl GstPlayer {
     fn apply_decoder_ranks() {
         let (mode, env) = (decoder::mode(), decoder::env_override());
         let mut log = Vec::new();
-        for name in HW_DECODERS {
+        for (i, name) in HW_DECODERS.iter().enumerate() {
             if let Some(f) = gst::ElementFactory::find(name) {
                 let rank = decoder::hw_rank(name, mode, env.as_deref());
                 f.set_rank(match rank {
-                    HwRank::Prefer => gst::Rank::PRIMARY + 10,
+                    HwRank::Prefer => prefer_rank(i),
                     HwRank::Never => gst::Rank::NONE,
                 });
                 log.push(format!("{name}={}", if rank == HwRank::Prefer { "prefer" } else { "never" }));
@@ -249,22 +172,14 @@ impl GstPlayer {
         eprintln!("kanal: video decoder setting={} KANAL_HWDEC={} ranks: {}", mode.value(), env.as_deref().unwrap_or("-"), log.join(" "));
     }
 
-    fn make_pipeline(&self, url: &str) -> Result<(gst::Element, gst::Element), String> {
+    fn make_pipeline(&mut self, url: &str) -> Result<(gst::Element, gst::Element), String> {
         Self::apply_decoder_ranks();
         let playbin = gst::ElementFactory::make("playbin3").property("uri", url).build().map_err(|e| format!("playbin3: {e}"))?;
         // No `text`: the app draws DR's WebVTT itself (GPUI, over the video); with it playbin3 links the HLS subtitle
         // rendition into a subtitleoverlay and burns the same lines into the picture a second time
         playbin.set_property_from_str("flags", "video+audio+soft-volume+deinterlace+soft-colorbalance");
-        let sink = gst::ElementFactory::make("waylandsink").build().map_err(|e| format!("waylandsink: {e}"))?;
-        tight_buffers_only(&sink);
-        // Share GPUI's wl_display, so the holder surface is valid for the sink
-        let ctx: gst::Context = unsafe { glib::translate::from_glib_full(gst_wl_display_handle_context_new(self.display)) };
-        sink.set_context(&ctx);
-        let overlay = sink.dynamic_cast_ref::<gstreamer_video::VideoOverlay>().ok_or("waylandsink is not a VideoOverlay")?;
-        // SAFETY: the holder outlives the pipeline (stop() runs before the holder drops)
-        unsafe { overlay.set_window_handle(self.holder.ptr()) };
-        let (x, y, w, h) = surface_rect(self.rect.unwrap_or(self.window_rect));
-        let _ = overlay.set_render_rectangle(x, y, w, h);
+        // The output's surface outlives the pipeline: stop() runs before `out` drops
+        let sink = self.out.make_sink()?;
         playbin.set_property("video-sink", &sink);
         // hlsdemux2 retries a failed download at once, 3 times (retry-backoff-factor 0): a CDN hiccup of a second or
         // two fails the stream, and a live channel reloads. Backing off 0.5, 1, 2, 4, 4 s rides out ~11 s, which a live
@@ -299,8 +214,6 @@ impl Player for GstPlayer {
         let (pipeline, sink) = self.make_pipeline(url)?;
         self.muted = false;
         pipeline.set_property("mute", false);
-        // The render rectangle's position (see `Holder::commit`)
-        self.holder.commit();
         let started = pipeline.set_state(gst::State::Playing).map_err(|e| format!("cannot play: {e}"))?;
         self.is_live = started == gst::StateChangeSuccess::NoPreroll;
         self.target_playing = true;
@@ -427,7 +340,7 @@ impl Player for GstPlayer {
             self.decoder_noted = true;
         }
         self.tracker.update(self.state, self.error.clone(), &mut out);
-        self.holder.flush();
+        self.out.tick();
         out
     }
 
@@ -440,33 +353,11 @@ impl Player for GstPlayer {
     }
 
     fn set_video_rect(&mut self, r: VideoRect) {
-        if self.rect == Some(r) {
-            return;
-        }
-        self.rect = Some(r);
-        if let Some(sink) = &self.sink
-            && let Some(overlay) = sink.dynamic_cast_ref::<gstreamer_video::VideoOverlay>()
-        {
-            // In the holder's (= the window's) surface coordinates, which are GPUI's logical pixels at any scale
-            let (x, y, w, h) = surface_rect(r);
-            if std::env::var_os("KANAL_DEBUG_VIDEO_RECT").is_some() {
-                eprintln!("kanal: video rect {r:?} -> render rectangle {x},{y} {w}x{h}");
-            }
-            let _ = overlay.set_render_rectangle(x, y, w, h);
-            overlay.expose();
-            self.holder.commit();
-        }
+        self.out.set_rect(Some(r));
     }
 
     fn set_window_size(&mut self, w: f32, h: f32) {
-        let win = VideoRect { x: 0.0, y: 0.0, w: w.max(1.0), h: h.max(1.0) };
-        if win == self.window_rect {
-            return;
-        }
-        self.window_rect = win;
-        if let Err(e) = self.holder.resize(win) {
-            eprintln!("kanal: video holder: {e}");
-        }
+        self.out.set_window_size(w, h);
     }
 
     fn stats(&self) -> Stats {
@@ -491,6 +382,7 @@ impl Player for GstPlayer {
             let _ = p.set_state(gst::State::Null);
         }
         self.sink = None;
+        self.out.stopped();
         self.target_playing = false;
         self.buffering_paused = false;
         self.seeking = false;
@@ -522,66 +414,26 @@ fn tune_hlsdemux(e: &gst::Element) {
     );
 }
 
-/// Makes the decoder hand waylandsink tightly packed frames (the caps' default strides and plane offsets).
-///
-/// waylandsink 1.28 offers `GstVideoMeta`, but when it wraps a frame as `wl_shm` (GNOME on NVIDIA refuses its
-/// linux-dmabuf) it describes the buffer with the *caps'* layout and ignores the frame's meta. avdec_h264 takes the
-/// offer and decodes with its own alignment (640x360 I420: Y stride 1024, U at 368640 instead of 640 and 230400),
-/// so the compositor read the chroma out of the luma's padding: green horizontal stripes. NVDEC's frames happen to be
-/// tight. Removing the meta from the sink's answer to the allocation query makes every decoder produce the default
-/// layout (avdec copies its frame out; one memcpy per frame). `KANAL_DEBUG_VIDEO_LAYOUT=1` logs each layout.
-fn tight_buffers_only(sink: &gst::Element) {
-    let Some(pad) = sink.static_pad("sink") else { return };
-    // PULL: after the sink has answered the query, before the decoder reads the answer
-    pad.add_probe(gst::PadProbeType::QUERY_DOWNSTREAM | gst::PadProbeType::PULL, |_, info| {
-        if let Some(gst::PadProbeData::Query(q)) = info.data.as_mut()
-            && let gst::QueryViewMut::Allocation(a) = q.view_mut()
-            && let Some(i) = a.find_allocation_meta::<gstreamer_video::VideoMeta>()
-        {
-            a.remove_nth_allocation_meta(i);
-        }
-        gst::PadProbeReturn::Ok
-    });
-    if std::env::var_os("KANAL_DEBUG_VIDEO_LAYOUT").is_some() {
-        let last = std::sync::Mutex::new(None);
-        pad.add_probe(gst::PadProbeType::BUFFER, move |pad, info| {
-            if let Some(buf) = info.buffer()
-                && let Some(info) = pad.current_caps().and_then(|c| gstreamer_video::VideoInfo::from_caps(&c).ok())
-            {
-                let layout = buf.meta::<gstreamer_video::VideoMeta>().map(|m| (m.stride().to_vec(), m.offset().to_vec()));
-                let key = (info.width(), info.height(), layout.clone());
-                let mut last = last.lock().unwrap_or_else(|e| e.into_inner());
-                if last.as_ref() != Some(&key) {
-                    let tight = (info.stride().to_vec(), info.offset().to_vec());
-                    let ok = layout.as_ref().is_none_or(|l| *l == tight);
-                    eprintln!("kanal: video buffers {}x{} {:?} size {} meta {layout:?} caps layout {tight:?} -> {}", info.width(), info.height(), info.format(), buf.size(), if ok { "tight" } else { "PADDED (wl_shm misreads it)" });
-                    *last = Some(key);
-                }
-            }
-            gst::PadProbeReturn::Ok
-        });
+/// Windows, until `win_video.rs` lands: no picture. A `fakesink` that keeps the clock (sync), so sound plays and the
+/// states, buffering and position behave as with a real video sink. TODO(win_video): goes once `WinVideo` is in.
+#[cfg(target_os = "windows")]
+struct NoPicture;
+
+#[cfg(target_os = "windows")]
+impl NoPicture {
+    fn new(_window: &gpui_kit::Window) -> Self {
+        eprintln!("kanal: no video output on Windows yet: sound only (fakesink)");
+        NoPicture
     }
 }
 
-/// A video rect (GPUI logical px) as waylandsink's render rectangle (x, y, w, h). Wayland surface coordinates are
-/// logical at any output scale (GPUI scales its own buffer with the buffer scale or a viewport), so there is no
-/// scale factor here. Edges are rounded, not the size, so the picture ends where GPUI's box ends.
-fn surface_rect(r: VideoRect) -> (i32, i32, i32, i32) {
-    let (x0, y0) = (r.x.round() as i32, r.y.round() as i32);
-    let (x1, y1) = ((r.x + r.w).round() as i32, (r.y + r.h).round() as i32);
-    (x0, y0, (x1 - x0).max(1), (y1 - y0).max(1))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{VideoRect, surface_rect};
-
-    #[test]
-    fn render_rectangle_follows_the_box_edges() {
-        // The Live box in a 2560-wide window: preview_box(2560) = (1824, 80, 680, 382.5)
-        assert_eq!(surface_rect(VideoRect { x: 1824.0, y: 80.0, w: 680.0, h: 382.5 }), (1824, 80, 680, 383));
-        // Fractional positions: the right edge stays where the box's right edge rounds to
-        assert_eq!(surface_rect(VideoRect { x: 712.4, y: 80.0, w: 512.4, h: 288.2 }), (712, 80, 513, 288));
-        assert_eq!(surface_rect(VideoRect { x: 0.0, y: 0.0, w: 0.2, h: 0.0 }), (0, 0, 1, 1));
+#[cfg(target_os = "windows")]
+impl VideoOut for NoPicture {
+    fn make_sink(&mut self) -> Result<gst::Element, String> {
+        gst::ElementFactory::make("fakesink").property("sync", true).build().map_err(|e| format!("fakesink: {e}"))
     }
+
+    fn set_rect(&mut self, _rect: Option<VideoRect>) {}
+
+    fn set_window_size(&mut self, _w: f32, _h: f32) {}
 }

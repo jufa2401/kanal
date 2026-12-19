@@ -6,7 +6,7 @@ publish = false
 license = "GPL-3.0-only"
 authors = ["jufa2401"]
 repository = "https://github.com/jufa2401/kanal"
-description = "Kanal desktop app (GPUI) for macOS and Wayland Linux"
+description = "Kanal desktop app (GPUI) for macOS, Wayland Linux and Windows (experimental)"
 
 [[bin]]
 name = "kanal"
@@ -85,8 +85,8 @@ serde_json = "1"
 raw-window-handle = "0.6"
 futures = "0.3"
 dirs = "7"
-# The OS keychain (login keychain on macOS, the Secret Service on Linux over zbus, no libdbus): holds the key that
-# seals DR's login in store.json (src/secrets.rs)
+# The OS keychain (login keychain on macOS, the Secret Service on Linux over zbus, no libdbus, the Credential Manager
+# on Windows): holds the key that seals DR's login in store.json (src/secrets.rs)
 keyring = "4.2"
 
 [dev-dependencies]
@@ -110,20 +110,27 @@ objc2-core-foundation = { version = "0.3", features = ["CFArray"] }
 objc2-av-foundation = { version = "0.3", features = ["AVPlayer", "AVPlayerItem", "AVPlayerLayer", "AVAsset", "AVPlayerItemTrack", "AVTime", "AVAssetResourceLoader", "AVAnimation", "AVMediaSelection", "AVMediaSelectionGroup", "AVMediaFormat", "objc2-quartz-core", "objc2-core-media"] }
 objc2-core-media = { version = "0.3", features = ["CMTime"] }
 
-[target.'cfg(target_os = "linux")'.dependencies]
+[target.'cfg(any(target_os = "linux", target_os = "windows"))'.dependencies]
 # AES-128 HLS through core's decrypting proxy (player::aes128_url): GStreamer's hlsdemux2 decrypts DR's clear init
 # section with the segment key and stalls
 kanal-core = { path = "../native/core", default-features = false, features = ["hlsproxy"] }
+# GStreamer's playbin3 (src/player/gst.rs), the same player on Linux and Windows; only the video output differs
 gstreamer = "0.25"
 gstreamer-video = "0.25"
+# Keeps the display on while a video plays (Linux: org.freedesktop.ScreenSaver; Windows: SetThreadExecutionState)
+keepawake = "0.6.1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
 # The same wayland-client/backend GPUI uses (client_system: C libwayland), to add the video holder subsurface
 wayland-client = "0.31"
 wayland-backend = { version = "0.3", features = ["client_system"] }
 libc = "0.2"
 # MPRIS (media keys, the desktop's media panel) over zbus, not libdbus
 souvlaki = { version = "0.9.3", default-features = false, features = ["use_zbus"] }
-# Keeps the display on while a video plays (org.freedesktop.ScreenSaver)
-keepawake = "0.6.1"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+# The log file when Kanal is opened from Explorer (no console: main.rs points stderr at the file)
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console"] }
 
 [profile.release]
 strip = "debuginfo"

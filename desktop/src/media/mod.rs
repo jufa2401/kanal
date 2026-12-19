@@ -12,6 +12,10 @@
 //! enable or disable the commands per title, which `mac.rs` does. Also on Linux, the display is kept awake
 //! (`keepawake`: org.freedesktop.ScreenSaver) while a video plays, and let go on pause, stop or leaving the player
 //! (macOS: AVPlayer keeps the display awake itself while it plays video).
+//!
+//! Windows: the display is kept awake as on Linux (`keepawake`: SetThreadExecutionState, on the main thread that
+//! also lets go). No media keys or Now Playing yet: `souvlaki`'s Windows side (SystemMediaTransportControls) needs
+//! the window's HWND when it starts, and this session starts before the window exists.
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -115,8 +119,8 @@ pub struct MediaSession {
     mac: Option<mac::MacMedia>,
     #[cfg(target_os = "linux")]
     linux: Option<linux::LinuxMedia>,
-    /// Linux: held while a video plays (the display stays on), dropped to let it sleep again
-    #[cfg(target_os = "linux")]
+    /// Linux and Windows: held while a video plays (the display stays on), dropped to let it sleep again
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     awake: Option<keepawake::KeepAwake>,
     /// What `keep_awake` last decided (acted on only when it changes)
     awake_wanted: bool,
@@ -141,13 +145,13 @@ impl MediaSession {
             mac: mac::MacMedia::new(),
             #[cfg(target_os = "linux")]
             linux: linux::LinuxMedia::new(),
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "windows"))]
             awake: None,
             awake_wanted: false,
         }
     }
 
-    /// Holds or lets go of the display (Linux; a no-op elsewhere)
+    /// Holds or lets go of the display (Linux and Windows; a no-op on macOS)
     fn set_awake(&mut self, wanted: bool) {
         if wanted == self.awake_wanted {
             return;
@@ -155,7 +159,7 @@ impl MediaSession {
         self.awake_wanted = wanted;
         // Linux: `gnome-session-inhibit --list` shows "dk.kanal.desktop: Video afspilles (idle)" while playing,
         // nothing once paused (checked on GNOME 51)
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
         {
             self.awake = None;
             if wanted {

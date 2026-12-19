@@ -51,6 +51,7 @@ pub const BLOBS: &[(&str, &str, Blob)] = &[
     ("macos", "x86_64", Blob { file: "libopenh264-2.7.0-mac-x64.dylib", sha256: "31d38bcbe9348e9b44ca38dd08fa1e2af79ffce6521276449ef05e3cd39136f4" }),
     ("linux", "x86_64", Blob { file: "libopenh264-2.7.0-linux64.8.so", sha256: "1522f873a482923c5ec018a4415e1866898197528828c50f90fd300c94620df3" }),
     ("linux", "aarch64", Blob { file: "libopenh264-2.7.0-linux-arm64.8.so", sha256: "9ac664b0154fd0868491c2a904397b8a05779874c0603b8b1f16ad15de1ffd82" }),
+    ("windows", "x86_64", Blob { file: "openh264-2.7.0-win64.dll", sha256: "0ef5e7f3b38753b15c13afa0418d4d7805fa228e6adfd3e425bbf758cff1c288" }),
 ];
 
 /// This platform's file (None: Cisco has none we pinned, e.g. 32-bit ARM Linux, whose library needs glibc 2.34)
@@ -278,7 +279,9 @@ mod tests {
         for (os, arch, b) in BLOBS {
             assert_eq!(b.sha256.len(), 64, "{os} {arch}");
             assert!(b.file.contains("2.7.0"), "{}", b.file);
-            assert!(b.url().starts_with("https://ciscobinary.openh264.org/libopenh264-2.7.0-") && b.url().ends_with(".bz2"));
+            // Cisco's Windows files have no `lib` prefix
+            assert!(b.url().starts_with("https://ciscobinary.openh264.org/") && b.url().ends_with(".bz2"));
+            assert!(b.file.starts_with("libopenh264-2.7.0-") || (*os == "windows" && b.file.starts_with("openh264-2.7.0-")), "{}", b.file);
         }
         if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
             assert_eq!(blob().map(|b| b.file), Some("libopenh264-2.7.0-mac-arm64.dylib"));

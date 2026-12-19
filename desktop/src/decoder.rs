@@ -1,5 +1,7 @@
-//! Videoafkodning (Linux): which decoders GStreamer's playbin3 may pick, set in Indstillinger. macOS has no such
-//! choice (AVPlayer decides), so `offered()` is false there and nothing here is shown or read.
+//! Videoafkodning (Linux and Windows): which decoders GStreamer's playbin3 may pick, set in Indstillinger. macOS has
+//! no such choice (AVPlayer decides), so `offered()` is false there and nothing here is shown or read. On Windows the
+//! hardware decoders are Direct3D 12/11 (DXVA, any GPU) and NVIDIA's NVDEC; the NVIDIA rule below names nvh264dec
+//! only, so in Automatisk Windows decodes H.264 with D3D12/D3D11 where they exist (not measured for power there).
 //!
 //! NVIDIA's NVDEC keeps the card in its P2 power state for the whole playback: measured on an RTX 3060 Ti (DR1
 //! 1080p50, GNOME) 46.7-51.7 W at 1665 MHz with nvh264dec against 23.8-25.0 W at 210 MHz (P8, the same as idle) with
@@ -50,7 +52,7 @@ impl Mode {
 
 /// What playbin3's autoplugging does with a hardware decoder
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "linux", target_os = "windows")), allow(dead_code))]
 pub enum HwRank {
     /// Above libav (PRIMARY + 10)
     Prefer,
@@ -61,7 +63,7 @@ pub enum HwRank {
 /// The decision for one hardware decoder element: the environment (`KANAL_HWDEC`: "0" or "1", anything else is
 /// ignored) over the setting. Only the decoders that exist get a rank, so the GPU vendor decides which ones apply:
 /// only NVIDIA has nvh264dec.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "linux", target_os = "windows")), allow(dead_code))]
 pub fn hw_rank(decoder: &str, mode: Mode, env: Option<&str>) -> HwRank {
     let mode = match env {
         Some("0") => Mode::Software,
@@ -78,7 +80,7 @@ pub fn hw_rank(decoder: &str, mode: Mode, env: Option<&str>) -> HwRank {
 
 /// Whether this OS lets the user choose
 pub fn offered() -> bool {
-    cfg!(target_os = "linux")
+    cfg!(any(target_os = "linux", target_os = "windows"))
 }
 
 /// The user's choice (Automatisk until they pick)
@@ -93,7 +95,7 @@ pub fn set(mode: Mode) {
 }
 
 /// `KANAL_HWDEC`, when set
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "linux", target_os = "windows")), allow(dead_code))]
 pub fn env_override() -> Option<String> {
     std::env::var("KANAL_HWDEC").ok()
 }
@@ -102,7 +104,7 @@ pub fn env_override() -> Option<String> {
 static LAST: Mutex<Option<String>> = Mutex::new(None);
 
 /// The player reports the decoder it got
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "linux", target_os = "windows")), allow(dead_code))]
 pub fn note(element: &str) {
     if let Ok(mut l) = LAST.lock() {
         *l = Some(element.to_string());
@@ -112,7 +114,7 @@ pub fn note(element: &str) {
 /// The hardware decoders GStreamer has on this machine (set when the player starts; None before)
 static AVAILABLE: Mutex<Option<Vec<String>>> = Mutex::new(None);
 
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "linux", target_os = "windows")), allow(dead_code))]
 pub fn set_available(names: Vec<String>) {
     if let Ok(mut a) = AVAILABLE.lock() {
         *a = Some(names);
@@ -147,10 +149,15 @@ fn vendor_name(pci_id: &str) -> Option<&'static str> {
     }
 }
 
-/// "NVIDIA NVDEC" / "VA-API" / "VA-API, Intel" for a hardware decoder element; None for a software one
+/// "NVIDIA NVDEC" / "VA-API" / "VA-API, Intel" / "Direct3D 11" / "Direct3D 12" for a hardware decoder element; None
+/// for a software one
 fn hardware_name(element: &str, vendor: Option<&str>) -> Option<String> {
     if element.starts_with("nv") && element.ends_with("dec") {
         Some("NVIDIA NVDEC".to_string())
+    } else if element.starts_with("d3d11") && element.ends_with("dec") {
+        Some("Direct3D 11".to_string())
+    } else if element.starts_with("d3d12") && element.ends_with("dec") {
+        Some("Direct3D 12".to_string())
     } else if element.starts_with("va") {
         Some(match vendor {
             Some(v) => format!("VA-API, {v}"),
@@ -264,6 +271,8 @@ mod tests {
         assert_eq!(describe_with("nvav1dec", None), "Grafikkort (NVIDIA NVDEC)");
         assert_eq!(describe_with("vah264dec", None), "Grafikkort (VA-API)");
         assert_eq!(describe_with("vaapih264dec", Some("Intel")), "Grafikkort (VA-API, Intel)");
+        assert_eq!(describe_with("d3d11h264dec", None), "Grafikkort (Direct3D 11)");
+        assert_eq!(describe_with("d3d12av1dec", None), "Grafikkort (Direct3D 12)");
         assert_eq!(vendor_name("0x1002"), Some("AMD"));
         assert_eq!(vendor_name("0x10de"), None);
         note("avdec_h264");
@@ -277,5 +286,10 @@ mod tests {
         assert_eq!(hardware_label_for(&v(&["vah264dec", "vah265dec"]), Some("AMD")), "Grafikkort (VA-API, AMD)");
         assert_eq!(hardware_label_for(&v(&["nvh264dec", "vah264dec"]), None), "Grafikkort (NVIDIA NVDEC + VA-API)");
         assert_eq!(hardware_label_for(&[], None), "Grafikkort (ikke tilgængelig)");
+        // Windows with an NVIDIA card: every way in, in the order found
+        assert_eq!(
+            hardware_label_for(&v(&["d3d12h264dec", "d3d11h264dec", "nvh264dec"]), None),
+            "Grafikkort (Direct3D 12 + Direct3D 11 + NVIDIA NVDEC)"
+        );
     }
 }

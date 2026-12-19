@@ -1,7 +1,7 @@
 // Third-party licence inventory and notices for the two shipped apps, from the crates each binary is built from.
 //
 //   bun scripts/licenses.ts tv --write             regenerate ../THIRD-PARTY-NOTICES-tv.txt      (the TV app, armv7)
-//   bun scripts/licenses.ts desktop --write        regenerate ../THIRD-PARTY-NOTICES-desktop.txt (macOS and Linux)
+//   bun scripts/licenses.ts desktop --write        regenerate ../THIRD-PARTY-NOTICES-desktop.txt (macOS, Linux and Windows)
 //   bun scripts/licenses.ts tv-dist --write        ... -tv-dist.txt: the TV app's distribution build (no H.264 decoder)
 //   bun scripts/licenses.ts desktop-dist --write   ... -desktop-dist.txt: the desktop distribution build (Cisco's OpenH264)
 //   bun scripts/licenses.ts all --write|--check    every variant
@@ -27,7 +27,7 @@ const root = resolve(import.meta.dir, "..");
 const repo = resolve(root, "..");
 type H264 = "source" | "cisco" | "none";
 interface AppSpec { dir: string; targets: string[]; root: string; out: string; base: "tv" | "desktop"; features: string[]; h264: H264 }
-const tvTargets = ["armv7-unknown-linux-gnueabi"], deskTargets = ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"];
+const tvTargets = ["armv7-unknown-linux-gnueabi"], deskTargets = ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"];
 const apps: Record<"tv" | "tv-dist" | "desktop" | "desktop-dist", AppSpec> = {
   tv: { dir: root, targets: tvTargets, root: "kanal-tv", out: "THIRD-PARTY-NOTICES-tv.txt", base: "tv", features: [], h264: "source" },
   // bun scripts/package.ts --dist: no H.264 decoder (Cisco's ARM Linux library needs glibc 2.34, webOS 5 has 2.28)

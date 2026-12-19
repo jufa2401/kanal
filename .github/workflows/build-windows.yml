@@ -1,0 +1,145 @@
+# Builds the desktop app for Windows x86_64 (experimental): GStreamer's MSVC runtime + development files installed from
+# gstreamer.freedesktop.org, the distribution build (h264-cisco: no OpenH264 compiled in), its tests, and the zip
+# (desktop/scripts/package-windows.ps1) with GStreamer's runtime beside kanal.exe. A push to feat/windows or a manual run
+# keeps the zip as a workflow artifact; a tag tv-v* (the release tag Release TV makes) also attaches it and its .sha256
+# to that GitHub release. Needs the repository secret KANAL_DR_CLIENT_ID (the login).
+name: Build Windows
+
+on:
+  push:
+    branches: [feat/windows]
+    tags: ["tv-v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-windows-${{ github.ref }}
+  # A newer push to the branch replaces a running build; a tag's build always finishes
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  # The newest 1.28 (https://gstreamer.freedesktop.org/data/pkg/windows/); the installer is checked against its .sha256sum
+  GSTREAMER_VERSION: "1.28.10"
+  GSTREAMER_ROOT: C:\gstreamer\1.0\msvc_x86_64
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 120
+    env:
+      KANAL_DR_CLIENT_ID: ${{ secrets.KANAL_DR_CLIENT_ID }}
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop -> target
+          key: windows-dist
+
+      - name: Cache the GStreamer installer
+        id: gst-cache
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}\gst-installer
+          key: gstreamer-msvc-x86_64-${{ env.GSTREAMER_VERSION }}
+
+      - name: Install GStreamer ${{ env.GSTREAMER_VERSION }} (MSVC x86_64, runtime and development files)
+        working-directory: ${{ runner.temp }}
+        run: |
+          $exe = "gstreamer-1.0-msvc-x86_64-$env:GSTREAMER_VERSION.exe"
+          $url = "https://gstreamer.freedesktop.org/data/pkg/windows/$env:GSTREAMER_VERSION/msvc/$exe"
+          New-Item -ItemType Directory -Force gst-installer | Out-Null
+          if (-not (Test-Path "gst-installer\$exe")) {
+            Invoke-WebRequest -Uri $url -OutFile "gst-installer\$exe"
+            Invoke-WebRequest -Uri "$url.sha256sum" -OutFile "gst-installer\$exe.sha256sum"
+          }
+          $want = ((Get-Content "gst-installer\$exe.sha256sum" -Raw).Trim() -split '\s+')[0].ToLower()
+          $got = (Get-FileHash -Algorithm SHA256 "gst-installer\$exe").Hash.ToLower()
+          if ($want -ne $got) { throw "GStreamer installer sha256 $got, expected $want" }
+          # Inno Setup: the "devel" type is every runtime component (libav, glib-networking's TLS, the plugins) and the
+          # development files (headers, import libraries, pkg-config files)
+          $flags = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/ALLUSERS', '/TYPE=devel', "/DIR=$env:GSTREAMER_ROOT", "/LOG=$env:RUNNER_TEMP\gst-install.log")
+          $p = Start-Process -FilePath "gst-installer\$exe" -ArgumentList $flags -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content "$env:RUNNER_TEMP\gst-install.log" -Tail 50; throw "GStreamer installer exit code $($p.ExitCode)" }
+          if (-not (Test-Path "$env:GSTREAMER_ROOT\bin\gstreamer-1.0-0.dll")) { Get-Content "$env:RUNNER_TEMP\gst-install.log" -Tail 50; throw "no GStreamer at $env:GSTREAMER_ROOT" }
+          if (-not (Test-Path "$env:GSTREAMER_ROOT\lib\pkgconfig\gstreamer-1.0.pc")) { throw "no development files at $env:GSTREAMER_ROOT\lib\pkgconfig" }
+          "$env:GSTREAMER_ROOT\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+          "PKG_CONFIG_PATH=$env:GSTREAMER_ROOT\lib\pkgconfig" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          "GSTREAMER_1_0_ROOT_MSVC_X86_64=$env:GSTREAMER_ROOT\" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          # pkg-config: GStreamer's own when it ships one, else pkgconfiglite (not Strawberry Perl's, which is on PATH)
+          $pc = "$env:GSTREAMER_ROOT\bin\pkg-config.exe"
+          if (-not (Test-Path $pc)) {
+            choco install pkgconfiglite --no-progress -y | Out-Null
+            $pc = (Get-ChildItem C:\ProgramData\chocolatey\lib\pkgconfiglite -Recurse -Filter pkg-config.exe | Select-Object -First 1).FullName
+          }
+          "PKG_CONFIG=$pc" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          Write-Host "pkg-config: $pc"
+          $env:PKG_CONFIG_PATH = "$env:GSTREAMER_ROOT\lib\pkgconfig"
+          & $pc --modversion gstreamer-1.0 gstreamer-video-1.0
+          foreach ($d in 'lib\gstreamer-1.0', 'lib\gio\modules', 'libexec\gstreamer-1.0', 'share\licenses', 'etc') {
+            $n = (Get-ChildItem "$env:GSTREAMER_ROOT\$d" -Recurse -File -ErrorAction SilentlyContinue).Count
+            Write-Host "$d : $n files"
+          }
+          Get-ChildItem "$env:GSTREAMER_ROOT\lib\gio\modules" -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  gio: $($_.Name)" }
+
+      - name: Check the build is not missing its DR client id
+        run: |
+          if (-not $env:KANAL_DR_CLIENT_ID) { Write-Host "::warning::repository secret KANAL_DR_CLIENT_ID is not set: the login will not work" }
+
+      - name: Build the distribution binary (h264-cisco)
+        run: cargo build --release --locked --no-default-features --features h264-cisco
+
+      - name: Test
+        run: cargo test --release --locked --no-default-features --features h264-cisco
+
+      - name: Package the zip
+        run: pwsh scripts/package-windows.ps1
+
+      - name: GStreamer finds its plugins from the package
+        # gst-inspect from the installed runtime, pointed at the package's plugins as kanal.exe points itself
+        run: |
+          $pkg = (Get-ChildItem dist -Directory | Select-Object -First 1).FullName
+          $env:GST_PLUGIN_SYSTEM_PATH_1_0 = "$pkg\lib\gstreamer-1.0"
+          $env:GST_REGISTRY_1_0 = "$env:RUNNER_TEMP\gst-registry.bin"
+          $env:GIO_MODULE_DIR = "$pkg\lib\gio\modules"
+          $env:PATH = "$pkg;$env:PATH"
+          foreach ($e in 'playbin3', 'hlsdemux2', 'avdec_h264', 'd3d11h264dec', 'd3d12h264dec', 'fakesink', 'wasapi2sink', 'souphttpsrc') {
+            & "$env:GSTREAMER_ROOT\bin\gst-inspect-1.0.exe" --exists $e
+            Write-Host ("{0}: {1}" -f $e, $(if ($LASTEXITCODE -eq 0) { 'yes' } else { 'MISSING' }))
+          }
+          & "$env:GSTREAMER_ROOT\bin\gst-inspect-1.0.exe" --exists playbin3; if ($LASTEXITCODE -ne 0) { throw 'playbin3 missing from the package' }
+          & "$env:GSTREAMER_ROOT\bin\gst-inspect-1.0.exe" --exists hlsdemux2; if ($LASTEXITCODE -ne 0) { throw 'hlsdemux2 missing from the package' }
+          $global:LASTEXITCODE = 0
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: kanal-windows-x86_64
+          path: |
+            desktop/dist/*.zip
+            desktop/dist/*.zip.sha256
+          if-no-files-found: error
+          compression-level: 0
+
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/tv-v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $files = @(Get-ChildItem dist\*.zip, dist\*.zip.sha256 | ForEach-Object { $_.FullName })
+          # Release TV creates the release; wait for it (up to 45 min) rather than make one with other notes
+          for ($i = 0; $i -lt 90; $i++) {
+            gh release view $env:GITHUB_REF_NAME --json tagName 2>$null | Out-Null
+            if ($LASTEXITCODE -eq 0) { break }
+            Start-Sleep -Seconds 30
+          }
+          gh release upload $env:GITHUB_REF_NAME @files --clobber
+          if ($LASTEXITCODE -ne 0) { throw "gh release upload failed (does the release $env:GITHUB_REF_NAME exist?)" }

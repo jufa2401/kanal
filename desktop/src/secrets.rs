@@ -1,5 +1,6 @@
 //! The OS keychain (kanal-core's `SecretStore`) through the `keyring` crate: the login keychain on macOS (generic
-//! passwords, service `dk.kanal.desktop`), the Secret Service on Linux (GNOME Keyring, KWallet).
+//! passwords, service `dk.kanal.desktop`), the Secret Service on Linux (GNOME Keyring, KWallet), the Credential
+//! Manager on Windows (generic credentials, `keyring`'s Windows store; not tried on a real Windows machine yet).
 //!
 //! It holds one item, account `safe-storage-key`: the random 256-bit key that seals DR's login in store.json
 //! (kanal-core `api::safe_storage`, Chrome's "Safe Storage" pattern). The app makes it once and then only reads it.
@@ -20,8 +21,8 @@ use serde_json::Value;
 /// The keychain the app uses on this OS (None: the login stays in store.json in plaintext)
 pub fn for_this_os(service: &str) -> Option<Arc<dyn SecretStore>> {
     // Linux: GNOME Keyring's login collection (checked on a Linux PC with `--check-login-store`). A locked
-    // collection makes the Secret Service ask for the password in a dialog
-    if cfg!(any(target_os = "linux", target_os = "macos")) { Some(Arc::new(Keychain::new(service))) } else { None }
+    // collection makes the Secret Service ask for the password in a dialog. Windows: the user's Credential Manager
+    if cfg!(any(target_os = "linux", target_os = "macos", target_os = "windows")) { Some(Arc::new(Keychain::new(service))) } else { None }
 }
 
 pub struct Keychain {
@@ -40,7 +41,13 @@ impl Keychain {
 
 impl SecretStore for Keychain {
     fn name(&self) -> String {
-        if cfg!(target_os = "macos") { "the macOS Keychain".into() } else { "the Secret Service".into() }
+        if cfg!(target_os = "macos") {
+            "the macOS Keychain".into()
+        } else if cfg!(target_os = "windows") {
+            "the Windows Credential Manager".into()
+        } else {
+            "the Secret Service".into()
+        }
     }
 
     fn get(&self, key: &str) -> Result<Option<String>, String> {

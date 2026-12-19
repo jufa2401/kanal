@@ -1,5 +1,9 @@
-//! Kanal for the desktop: a GPUI app for macOS and Wayland Linux, on the shared kanal-core (DR's API, the
-//! screens' models, the store and the login).
+//! Kanal for the desktop: a GPUI app for macOS, Wayland Linux and (experimental) Windows, on the shared kanal-core
+//! (DR's API, the screens' models, the store and the login).
+
+// Windows release builds open no console window beside the app (the log goes to a file then: see
+// `log_to_file_when_opened_from_explorer`); a debug build keeps its console
+#![cfg_attr(all(target_os = "windows", not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app;
 mod chrome;
@@ -62,8 +66,8 @@ fn set_up_menus(cx: &mut App) {
         KeyBinding::new("cmd-h", Hide, None),
         KeyBinding::new("alt-cmd-h", HideOthers, None),
     ]);
-    // Linux: `cmd` is the Super key there; F11 and Ctrl+Q are what GNOME and KDE apps use
-    #[cfg(target_os = "linux")]
+    // Linux and Windows: `cmd` is the Super/Windows key there; F11 and Ctrl+Q are what GNOME, KDE and Windows apps use
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     cx.bind_keys([KeyBinding::new("f11", ToggleFullScreen, None), KeyBinding::new("ctrl-q", Quit, None)]);
     cx.set_menus(vec![
         Menu::new("Kanal").items([
@@ -89,6 +93,8 @@ fn log_line(line: &str) {
 }
 
 fn main() {
+    // First, while this is the only thread: GStreamer's environment (Windows' bundled runtime)
+    player::prepare_runtime();
     let opts = match cli::parse(std::env::args().skip(1)) {
         Ok(o) => o,
         Err(e) => {
@@ -100,7 +106,10 @@ fn main() {
         print!("{}", cli::USAGE);
         return;
     }
+    #[cfg(unix)]
     log_to_file_when_opened_from_finder();
+    #[cfg(target_os = "windows")]
+    log_to_file_when_opened_from_explorer();
     kanal_core::set_log_hook(log_line);
     // DR's login sealed in store.json (AES-256-GCM) under a key the OS keychain holds (`secrets`, README "Login"); no
     // key: the login stays in the 0600 file in plaintext
@@ -127,7 +136,13 @@ fn main() {
         let bounds = Bounds::centered(None, size(px(opts.width), px(opts.height)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
-            titlebar: Some(TitlebarOptions { title: Some("Kanal".into()), appears_transparent: true, ..Default::default() }),
+            // Windows keeps its own title bar: a transparent one hides it there, and the app would have to mark its own
+            // caption and buttons for Windows' hit test (GPUI's WindowControlArea), which chrome.rs does not do yet
+            titlebar: Some(TitlebarOptions {
+                title: Some("Kanal".into()),
+                appears_transparent: !cfg!(target_os = "windows"),
+                ..Default::default()
+            }),
             app_id: Some(APP_ID.into()),
             window_min_size: Some(size(px(800.0), px(450.0))),
             // Transparent: the video sits under GPUI's surface and shows where the app paints nothing
@@ -159,6 +174,7 @@ fn main() {
 /// socket. The log is then written to a file (the previous run's is kept as `.1.log`): macOS
 /// `~/Library/Logs/Kanal/kanal.log`, Linux `$XDG_STATE_HOME/<APP_ID>/kanal.log`
 /// (`~/.local/state/…`). A terminal, a pipe or a file (scripts and tests capturing the log) keep it.
+#[cfg(unix)]
 fn log_to_file_when_opened_from_finder() {
     if !stderr_is_dev_null() && !(cfg!(target_os = "linux") && stderr_is_socket()) {
         return;
@@ -186,6 +202,7 @@ fn log_to_file_when_opened_from_finder() {
 }
 
 /// Whether stderr is the null device (what launchd gives an app opened from the Dock or Finder)
+#[cfg(unix)]
 fn stderr_is_dev_null() -> bool {
     use std::os::unix::fs::MetadataExt;
     let Ok(null) = std::fs::metadata("/dev/null") else { return false };
@@ -198,11 +215,42 @@ fn stderr_is_dev_null() -> bool {
 }
 
 /// Whether stderr is a socket (systemd's journal: what GNOME gives an app started from its launcher)
+#[cfg(unix)]
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn stderr_is_socket() -> bool {
     // SAFETY: fstat fills a zeroed stat for an open descriptor and reads nothing else
     let mut st: libc::stat = unsafe { std::mem::zeroed() };
     unsafe { libc::fstat(libc::STDERR_FILENO, &mut st) == 0 && (st.st_mode & libc::S_IFMT) == libc::S_IFSOCK }
+}
+
+/// Windows: a release build has no console (`windows_subsystem`), so opened from Explorer or the Start menu it has no
+/// stderr; the log then goes to `%LOCALAPPDATA%\dk.kanal.desktop\kanal.log` (the previous run's kept as
+/// `kanal.1.log`). Rust's stderr and stdout look the handle up on every write, so pointing the process's standard
+/// handles at the file is enough. A redirected stderr (`kanal.exe 2> log.txt`) or a debug build's console keeps it.
+#[cfg(target_os = "windows")]
+fn log_to_file_when_opened_from_explorer() {
+    use std::os::windows::io::IntoRawHandle;
+    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+    use windows_sys::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle};
+    // SAFETY: GetStdHandle only reads the process's standard handle
+    let current = unsafe { GetStdHandle(STD_ERROR_HANDLE) };
+    if !current.is_null() && current != INVALID_HANDLE_VALUE {
+        return;
+    }
+    let Some(dir) = dirs::data_local_dir().map(|d| d.join(APP_ID)) else { return };
+    if std::fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    let path = dir.join("kanal.log");
+    let _ = std::fs::rename(&path, dir.join("kanal.1.log"));
+    let Ok(file) = std::fs::File::create(&path) else { return };
+    // The handle stays open for the process's life (never closed: stderr and stdout use it)
+    let handle = file.into_raw_handle();
+    // SAFETY: `handle` is an open file handle that is never closed
+    unsafe {
+        SetStdHandle(STD_ERROR_HANDLE, handle);
+        SetStdHandle(STD_OUTPUT_HANDLE, handle);
+    }
 }
 
 #[cfg(test)]

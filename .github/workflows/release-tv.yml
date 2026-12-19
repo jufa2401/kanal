@@ -59,7 +59,7 @@ jobs:
         run: |
           bun scripts/package.ts --dist
           cd dist
-          ipk=$(ls dk.kanal.tv_${VERSION}_arm-dist.ipk)
+          ipk="dk.kanal.tv_${VERSION}_arm-dist.ipk"; test -f "$ipk"
           sha256sum "$ipk" >"$ipk.sha256"
           cd ..
           scripts/repo-json.sh "dist/$ipk" "${GITHUB_REF_NAME}" >dist/repo.json
@@ -69,7 +69,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          files=(dist/dk.kanal.tv_${VERSION}_arm-dist.ipk dist/dk.kanal.tv_${VERSION}_arm-dist.ipk.sha256 dist/repo.json)
+          files=("dist/dk.kanal.tv_${VERSION}_arm-dist.ipk" "dist/dk.kanal.tv_${VERSION}_arm-dist.ipk.sha256" dist/repo.json)
           if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
             gh release upload "${GITHUB_REF_NAME}" "${files[@]}" --clobber
           else

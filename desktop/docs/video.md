@@ -349,3 +349,15 @@ stays on H.264 I-frame playlists (OpenH264). Tested on Linux with Apple's HEVC e
 Sound: playbin3's `mute` is the PulseAudio/PipeWire stream's mute, which the sound server remembers per app
 (module-stream-restore), so one muted preview clip left every later stream of Kanal muted. Each load starts with sound and
 the wanted mute is set again whenever the pipeline reaches PLAYING.
+
+## Sound level
+
+The volume lives in the app, not in the system mixer: `audio::Audio` keeps a level (0–100 %, 5 % steps) and a mute
+flag, saved in the store (`volume`, `muted`) so the next start and every new stream begin at the same level. The
+player gets `level³` as its gain (a loudness curve: half way sounds about half as loud); macOS sets AVPlayer's
+`volume`, GStreamer sets playbin3's `volume` (re-asserted on PLAYING, like `mute`, because PipeWire's
+stream-restore puts back what it remembered for the app).
+
+In the players: **+**/**−** (or the mouse wheel over the picture, 40 px a step) change the level, **M** or the
+speaker button mutes. Turning it up unmutes; unmuting at 0 % starts at 10 %. Each change shows "Lyd N %" or
+"Lyd fra" as a toast.

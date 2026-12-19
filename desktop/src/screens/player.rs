@@ -140,9 +140,9 @@ pub fn keys_line(problem: Option<bool>, counting: bool, suggesting: bool, ended:
     } else if paused {
         if episodes { "Pause  ·  Mellemrum: afspil  ·  op: afsnit  ·  ned: menu" } else { "Pause  ·  Mellemrum: afspil  ·  ned: menu" }
     } else if episodes {
-        "Mellemrum: pause  ·  venstre/højre: spol  ·  op: afsnit  ·  ned: menu  ·  F: fuld skærm"
+        "Mellemrum: pause  ·  venstre/højre: spol  ·  op: afsnit  ·  ned: menu  ·  F: fuld skærm  ·  M: lyd"
     } else {
-        "Mellemrum: pause  ·  venstre/højre: spol  ·  ned: menu  ·  F: fuld skærm"
+        "Mellemrum: pause  ·  venstre/højre: spol  ·  ned: menu  ·  F: fuld skærm  ·  M: lyd"
     }
 }
 
@@ -1331,6 +1331,7 @@ impl Screen for VodScreen {
                 }
             }
             HIT_TOP if col == 3 => env.act(Action::ToggleFullScreen),
+            HIT_TOP if col == 4 => env.act(Action::ToggleMute),
             HIT_TOP if col == 2 => {
                 if self.shelf.open {
                     self.shelf.close();
@@ -1470,7 +1471,8 @@ impl Screen for VodScreen {
             "Henter …".to_string()
         };
         let bar_w = ui.vw - 2.0 * theme::PAD_F;
-        let mut root = div().size_full().relative().child(ui.hit("picture", HIT_PICTURE, 0).absolute().inset_0());
+        let picture = ui.hit("picture", HIT_PICTURE, 0).absolute().inset_0();
+        let mut root = div().size_full().relative().child(ui.volume_wheel(picture));
         // The shelf covers the lower half: no end card or subtitles under it
         if !self.shelf.open
             && let Some(card) = self.render_end_card(ui)
@@ -1500,7 +1502,8 @@ impl Screen for VodScreen {
                     .child("Afsnit")
             });
             let full = ui.full_screen_button("vod-fullscreen", HIT_TOP, 3);
-            let right = div().flex().gap(px(10.0)).children(episodes).child(menu).child(full);
+            let sound = ui.volume_button("vod-volume", HIT_TOP, 4);
+            let right = div().flex().gap(px(10.0)).children(episodes).child(menu).child(sound).child(full);
             root = root.child(div().absolute().top(px(34.0)).left(theme::PAD).right(theme::PAD).flex().justify_between().child(back).child(right));
             // The pointer on the bar (`scrub.rs`): hover previews, press and drag move the card, release seeks once
             let at = move |x: Pixels| (f32::from(x) - theme::PAD_F) / bar_w;
@@ -1653,7 +1656,7 @@ mod tests {
         assert_eq!(keys_line(None, true, false, false, false, true, false), "Enter: afspil nu  ·  Esc: stop");
         assert!(keys_line(None, false, false, false, true, false, false).starts_with("Pause"));
         // An episode: Up raises the shelf; the shelf open: its own keys
-        assert_eq!(keys_line(None, false, false, false, false, true, false), "Mellemrum: pause  ·  venstre/højre: spol  ·  op: afsnit  ·  ned: menu  ·  F: fuld skærm");
+        assert_eq!(keys_line(None, false, false, false, false, true, false), "Mellemrum: pause  ·  venstre/højre: spol  ·  op: afsnit  ·  ned: menu  ·  F: fuld skærm  ·  M: lyd");
         assert_eq!(keys_line(None, false, false, false, true, true, true), "Enter: afspil  ·  venstre/højre: afsnit  ·  ned: luk");
     }
 
@@ -1700,7 +1703,7 @@ mod tests {
     /// A screen playing at 100 s of 3000 s, its player, and what that player was asked
     fn playing() -> (VodScreen, Video, SeekCalls) {
         let log = Rc::new(RefCell::new(Vec::new()));
-        let video = Video { player: Some(Box::new(SeekLog(log.clone()))), url: Some("https://x/master.m3u8".into()) };
+        let video = Video { player: Some(Box::new(SeekLog(log.clone()))), url: Some("https://x/master.m3u8".into()), ..Video::default() };
         let mut s = VodScreen::new(Item { id: "1".into(), title: "Afsnit 1".into(), ..Default::default() }, Vec::new(), None);
         (s.sent, s.running, s.pos, s.dur) = (true, true, 100.0, 3000.0);
         (s, video, log)

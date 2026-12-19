@@ -97,6 +97,8 @@ pub struct KanalApp {
     /// The login page pushed for a title (`playItem`): popped once logged in
     login_page: Option<usize>,
     toast: Option<(String, u64)>,
+    /// Wheel movement over a player not yet turned into volume steps (px)
+    wheel_px: f32,
     started: Instant,
     last_key_ms: u64,
     last_stats_ms: u64,
@@ -175,7 +177,7 @@ impl KanalApp {
         let mut app = KanalApp {
             focus,
             jobs,
-            video: Video::default(),
+            video: Video { audio: crate::audio::Audio::load(&session::store()), ..Video::default() },
             live: Live::default(),
             images: Images::start(6, wake.clone()),
             media: MediaSession::start(wake),
@@ -187,6 +189,7 @@ impl KanalApp {
             menu_focused: true,
             login_page: None,
             toast: None,
+            wheel_px: 0.0,
             started: Instant::now(),
             last_key_ms: 0,
             last_stats_ms: 0,
@@ -315,6 +318,10 @@ impl KanalApp {
             Action::Back => self.back(window, cx),
             Action::ToggleFullScreen => {
                 window.toggle_fullscreen();
+                Vec::new()
+            }
+            Action::ToggleMute => {
+                self.change_audio(|a| a.toggle_mute());
                 Vec::new()
             }
             Action::PlayVod { item, playlist, from } => {
@@ -493,6 +500,27 @@ impl KanalApp {
             self.switch_section(self.section, window, cx);
         }
         Vec::new()
+    }
+
+    /// Changes the user's volume or mute: the player hears it, the store keeps it, a toast shows the level
+    fn change_audio(&mut self, f: impl FnOnce(&mut crate::audio::Audio)) {
+        let mut a = self.video.audio;
+        f(&mut a);
+        self.video.set_audio(a);
+        a.save(&session::store());
+        self.show_toast(&a.label());
+    }
+
+    /// The wheel over a player's picture or speaker button: a notch (or 40 px of a trackpad's scroll) is a step,
+    /// up is louder
+    pub fn volume_wheel(&mut self, ev: &ScrollEvent, cx: &mut Context<Self>) {
+        self.wheel_px += f32::from(ev.delta.pixel_delta(px(40.0)).y);
+        let steps = (self.wheel_px / 40.0).trunc() as i32;
+        if steps != 0 {
+            self.wheel_px -= steps as f32 * 40.0;
+            self.change_audio(|a| a.nudge(steps));
+            cx.notify();
+        }
     }
 
     fn show_toast(&mut self, t: &str) {
@@ -768,6 +796,24 @@ impl KanalApp {
         if full && name == "f" {
             window.toggle_fullscreen();
             return;
+        }
+        // Sound in a player: + and − turn it (= is + without shift on US keyboards), M mutes
+        if full && !ks.modifiers.control && !ks.modifiers.alt {
+            let steps = match name {
+                "+" | "=" => Some(1),
+                "-" => Some(-1),
+                _ => None,
+            };
+            if let Some(s) = steps {
+                self.change_audio(|a| a.nudge(s));
+                cx.notify();
+                return;
+            }
+            if name == "m" {
+                self.change_audio(|a| a.toggle_mute());
+                cx.notify();
+                return;
+            }
         }
         // Esc in a player leaves the OS's full screen first (as other video players do); a second Esc goes back
         if full && name == "escape" && window.is_fullscreen() {
@@ -1076,7 +1122,7 @@ impl Render for KanalApp {
                 Some(s) => Some(s),
                 None => self.roots[self.section.index()].as_mut(),
             };
-            let mut ui = Ui { cx: &mut *cx, images: &mut self.images, vw, focused: !self.menu_focused, now_ms: danish_time::now_ms(), live: &self.live, video_state, art: true, hole: None, fullscreen: window.is_fullscreen() };
+            let mut ui = Ui { cx: &mut *cx, images: &mut self.images, vw, focused: !self.menu_focused, now_ms: danish_time::now_ms(), live: &self.live, video_state, art: true, hole: None, fullscreen: window.is_fullscreen(), audio: self.video.audio };
             match top {
                 Some(s) => s.render(&mut ui),
                 None => div().into_any_element(),

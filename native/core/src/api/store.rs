@@ -75,6 +75,10 @@ pub mod keys {
     pub const LIVE: &str = "live";
     /// main.ts: Forside's kept page ({who, page, items}), drawn at once at the next start
     pub const FORSIDE: &str = "forside";
+    /// The desktop app's volume, 0.0-1.0 (the level on its slider: `audio::gain` makes it the player's gain)
+    pub const VOLUME: &str = "volume";
+    /// The desktop app's sound off (the user's mute, not a preview clip's)
+    pub const MUTED: &str = "muted";
 }
 
 /// The keys sealed in the file once the host has set a [`Sealer`] (`Store::use_sealer`): DR's login tokens

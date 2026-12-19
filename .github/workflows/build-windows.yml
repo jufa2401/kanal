@@ -7,7 +7,7 @@ name: Build Windows
 
 on:
   push:
-    branches: [feat/windows]
+    branches: [feat/windows, feat/windows-video]
     tags: ["tv-v*"]
   workflow_dispatch:
 
@@ -113,12 +113,14 @@ jobs:
           $env:GST_REGISTRY_1_0 = "$env:RUNNER_TEMP\gst-registry.bin"
           $env:GIO_MODULE_DIR = "$pkg\lib\gio\modules"
           $env:PATH = "$pkg;$env:PATH"
-          foreach ($e in 'playbin3', 'hlsdemux2', 'avdec_h264', 'd3d11h264dec', 'd3d12h264dec', 'fakesink', 'wasapi2sink', 'souphttpsrc') {
+          foreach ($e in 'playbin3', 'hlsdemux2', 'avdec_h264', 'd3d11h264dec', 'd3d12h264dec', 'd3d11videosink', 'fakesink', 'wasapi2sink', 'souphttpsrc') {
             & "$env:GSTREAMER_ROOT\bin\gst-inspect-1.0.exe" --exists $e
             Write-Host ("{0}: {1}" -f $e, $(if ($LASTEXITCODE -eq 0) { 'yes' } else { 'MISSING' }))
           }
           & "$env:GSTREAMER_ROOT\bin\gst-inspect-1.0.exe" --exists playbin3; if ($LASTEXITCODE -ne 0) { throw 'playbin3 missing from the package' }
           & "$env:GSTREAMER_ROOT\bin\gst-inspect-1.0.exe" --exists hlsdemux2; if ($LASTEXITCODE -ne 0) { throw 'hlsdemux2 missing from the package' }
+          # The video output (src/player/win_video.rs) draws through it
+          & "$env:GSTREAMER_ROOT\bin\gst-inspect-1.0.exe" --exists d3d11videosink; if ($LASTEXITCODE -ne 0) { throw 'd3d11videosink missing from the package' }
           $global:LASTEXITCODE = 0
 
       - name: kanal.exe starts from the package alone

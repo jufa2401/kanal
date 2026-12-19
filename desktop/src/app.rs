@@ -1084,7 +1084,7 @@ impl Render for KanalApp {
         };
         let toast = self.toast.as_ref().map(|(t, _)| t.clone());
         let panel = self.panel.as_ref().map(|p| p.render(&mut self.images, cx));
-        div()
+        let root = div()
             .id("app")
             .size_full()
             .relative()
@@ -1109,7 +1109,12 @@ impl Render for KanalApp {
                 )
             })
             .when_some(strip, |d, s| d.child(s))
-            .children(edges)
+            .children(edges);
+        // Windows: the UI goes on GPUI's overlay surface, above the video's visual (docs/video.md "Windows")
+        #[cfg(target_os = "windows")]
+        return crate::player::win_video::on_ui_surface(root);
+        #[cfg(not(target_os = "windows"))]
+        root
     }
 }
 

@@ -74,9 +74,6 @@ h264-source = ["kanal-core/h264-source"]
 h264-cisco = ["kanal-core/h264-cisco"]
 
 [dependencies]
-# GPUI via Longbridge's GPUI Kit (official gpui 0.3.0 + gpui-component 1.0; the `gpui-pre` feature selects it). Default features are off on purpose:
-# the default set includes `x11`; without it the Linux platform builds Wayland only.
-gpui-kit = { version = "=1.0.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
 # DR's API, the screens' models, the store and the login, shared with the TV app. Without the decrypting HLS
 # proxy: AVPlayer (and hlsdemux2) play DR's AES-128 HLS themselves. `thumbs`: the scrub preview (its decoder: the
 # features above).
@@ -92,6 +89,11 @@ keyring = "4.2"
 [dev-dependencies]
 # Sample channels and schedules for the screens' tests
 kanal-core = { path = "../native/core", default-features = false, features = ["test-util", "safe-storage", "thumbs"] }
+
+[target.'cfg(not(target_os = "windows"))'.dependencies]
+# GPUI via Longbridge's GPUI Kit (official gpui 0.3.0 + gpui-component 1.0; the `gpui-pre` feature selects it). Default features are off on purpose:
+# the default set includes `x11`; without it the Linux platform builds Wayland only.
+gpui-kit = { version = "=1.0.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
@@ -132,6 +134,23 @@ souvlaki = { version = "0.9.3", default-features = false, features = ["use_zbus"
 [target.'cfg(target_os = "windows")'.dependencies]
 # The log file when Kanal is opened from Explorer (no console: main.rs points stderr at the file)
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console"] }
+# Windows takes gpui-kit's other backend, GPUI Fast (gpui-fast 0.1.23, same API): only it can put the video's
+# DirectComposition visual between GPUI's content and its overlays (window composition; docs/video.md "Windows").
+# Official gpui 0.3.0's D3D11 renderer has no native surfaces.
+gpui-kit = { version = "=1.0.0", default-features = false, features = ["gpui-fast", "component", "assets"] }
+# The same `windows` as gpui-fast-d3d11 (0.62): GPUI hands the video surface's visual over as its
+# `windows::core::IUnknown`, found by an `Any` downcast that needs the very same type
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_DirectComposition",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_UI_HiDpi",
+] }
+# The error type of GPUI's compositor-recreated callback
+anyhow = "1"
 
 [profile.release]
 strip = "debuginfo"

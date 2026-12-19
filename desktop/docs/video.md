@@ -9,7 +9,7 @@ mpv-owned window) were dropped before they were prototyped, so there are no numb
 |---|---|---|
 | macOS | AVFoundation: `AVPlayer` + `AVPlayerLayer` (objc2-av-foundation 0.3.2) — `src/player/avf.rs` | an `NSView` hosting the `AVPlayerLayer`, added to the window's `contentView` **below** GPUI's view |
 | Linux (Wayland) | GStreamer `playbin3` (hlsdemux2) + `waylandsink` (gstreamer-rs 0.25) — `src/player/gst.rs`, `src/player/wayland_out.rs` | a `wl_subsurface` "holder" **below** GPUI's `wl_surface`; waylandsink draws in a subsurface of the holder |
-| Windows (experimental) | the same GStreamer `playbin3` — `src/player/gst.rs`; the video output in `src/player/win_video.rs` | under GPUI's window content (see "Windows" below) |
+| Windows (experimental, not run yet) | the same GStreamer `playbin3` — `src/player/gst.rs`; `d3d11videosink` drawing on a texture of ours — `src/player/win_video.rs` | a DirectComposition visual **between** GPUI's base and overlay surfaces (gpui-fast window composition); the UI is painted on the overlay (see "Windows" below) |
 
 The scrub preview's keyframes are the one place where the app decodes video itself: DR's I-frame playlist entries are decoded
 by OpenH264 in `kanal-core` (`thumbs`, software, on a worker), the same on both OSes, while all playback stays with the
@@ -358,9 +358,7 @@ seek and mute handling, the Videoafkodning ranks, AES-128 through kanal-core's p
 picture's way to the screen differs: `GstPlayer` hands the sink and its surface to a `VideoOut`
 (`src/player/mod.rs`): `make_sink` for each pipeline, `set_rect` (the video area, logical px), `set_window_size` every
 render, `tick` once per bus poll and `stopped`. Linux's is `wayland_out.rs` (the holder subsurface and waylandsink,
-unchanged); Windows' is `win_video.rs` (`WinVideo`). Until that lands the Windows build uses a stand-in output, a
-`fakesink` with `sync=true` (`NoPicture` in gst.rs, marked `TODO(win_video)`): sound plays and states, buffering and
-the position behave, but no picture shows.
+unchanged); Windows' is `win_video.rs` (`WinVideo`, "The video output" below).
 
 **Decoders.** The hardware decoders playbin3 is steered to are Direct3D 12 and 11 (`d3d12h264dec`, `d3d12h265dec`,
 `d3d12av1dec`, `d3d11h264dec`, `d3d11h265dec`, `d3d11av1dec`: DXVA, any GPU vendor), then NVIDIA's CUDA NVDEC
@@ -387,3 +385,95 @@ nobody has played a stream on real Windows hardware yet.
 caption for Windows' hit test); F11 and Ctrl+Q as on Linux. The display is kept awake while a video plays
 (`keepawake`: SetThreadExecutionState). No media keys or Now Playing yet (souvlaki needs the window's HWND at start).
 A release build has no console; opened from Explorer it logs to `%LOCALAPPDATA%\dk.kanal.desktop\kanal.log`.
+
+### The video output (`win_video.rs`)
+
+**Compiles, never run** (2026-12-19): nobody has a Windows machine, so all of this is checked by
+`.github/workflows/build-windows.yml` (build, tests and the zip for x86_64-pc-windows-msvc against GStreamer 1.28.10's MSVC
+SDK, plus `device_rect`'s unit test) and by reading the code it relies on, not by playing a video.
+
+#### Why the picture is not simply under the window
+
+On macOS and Linux the video sits under GPUI's whole window and shows through the hole the UI leaves. Windows has no
+such place for a second producer: GPUI draws with D3D11 into a flip-model swap chain that is the content of the window's
+DirectComposition target, created with `topmost = false` (behind child windows). A window can have one target of each
+kind, so a second non-topmost one for the video is refused; a topmost one, or a child window (what `d3d11videosink`
+with a window handle makes), is composited *above* GPUI's swap chain and would cover the OSD and subtitles. A separate
+top-level window kept behind Kanal's would have to follow every move, activation and minimise.
+
+What works is to be *inside* GPUI's composition tree. gpui-fast (Longbridge's GPUI fork, gpui-kit's `gpui-fast`
+backend) has window composition for exactly this (ported from zed#62379; `Window::enable_window_composition`): a
+window presents its one scene on ordered surfaces, back to front the **base** GPUI surface (the root view), **native
+surfaces** (DirectComposition visuals that GPUI positions and clips), and the **overlay** GPUI surface (deferred draws:
+menus, popovers), each GPUI surface a swap chain of its own. Official gpui 0.3.0 (gpui-kit's `gpui-pre`, used on
+macOS and Linux) has none of it on Windows (its D3D11 renderer ignores native views). So **the Windows build uses
+gpui-kit's `gpui-fast` backend** (Cargo.toml: gpui-kit is declared per target; macOS and Linux keep `gpui-pre`). The
+app compiles unchanged against it: checked on Linux with gpui-fast 0.1.23 (`cargo check --release`, 2026-12-19, no
+errors); on Windows by the workflow above.
+
+#### The layers
+
+```text
+front  GPUI overlay surface   the app's root view (`win_video::on_ui_surface`), then menus and popovers
+       native surface         WinVideo's visual: our composition swap chain, the video letterboxed in black
+back   GPUI base surface      a black quad over the whole window
+```
+
+- `WinVideo::new(window)` enables composition, creates the native surface (GPUI's portal: an `IDCompositionVisual` with
+  a rectangle clip; it starts below the overlay surface) and remembers the overlay surface's id for `OnUiSurface`.
+- `app.rs` `render` (Windows only) wraps the root `div` in `win_video::on_ui_surface`: an element that prepaints and
+  paints its child inside `window.with_composition_surface(overlay, …)` (prepaint too, so the UI's hitboxes belong to
+  the overlay surface), after painting a black quad over the whole window on the base surface. Black is what the UI
+  leaves unpainted, as the Linux holder and the macOS view. Before a `WinVideo` exists the wrapper only paints the
+  black and the child as usual. While the composition holds only the base and overlay surfaces GPUI does not split the
+  scene, so the wrapper costs nothing then; with the native surface it draws two swap chains.
+- `set_rect` moves and clips the visual (`PlatformSurfaceAttachment::set_bounds`, device px: logical px × the window's
+  DPI / 96, `GetDpiForWindow`, asked each time so a move to a screen of another scale follows). It is called outside
+  prepaint, so GPUI keeps the surface under the overlay (gpui-fast restacks a surface only when an element places it
+  while prepainting). `None` hides it (a zero-opacity effect).
+
+#### Frames: d3d11videosink on a shared texture
+
+`d3d11videosink` (gst-plugins-bad) with `draw-on-shared-texture=true`: in its `begin-draw` signal, on the streaming
+thread, `WinVideo` calls the sink's `draw` action with the legacy shared handle of a BGRA texture we own, the size of the
+video box in device px. The sink converts the frame (NV12/P010 → BGRA, its shader converter), scales it into the
+texture keeping the aspect ratio, clears the rest black (the letterbox) and waits on a fence for the GPU before `draw`
+returns. We `CopyResource` the texture into the back buffer of our own swap chain (`CreateSwapChainForComposition`,
+flip sequential, 2 buffers, `DXGI_ALPHA_MODE_IGNORE`, the same size) and `Present(0)`. The swap chain is the visual's
+content (`IDCompositionVisual::SetContent`). One GPU copy per frame, nothing through the CPU.
+
+- The device: our own D3D11 device on the default adapter (as the sink's), multithread-protected; the swap chain,
+  texture and device sit behind one mutex shared by the streaming thread and the UI thread. The sink emits `begin-draw`
+  holding its own (recursive) lock and `draw` takes it again on the same thread; the UI thread never calls into the
+  sink while holding ours, so the locks are always taken sink first.
+- A new box size is applied by the next frame (buffers and texture resized together, so a frame is never scaled
+  twice). Until then (a paused video draws nothing) `IDXGISwapChain2::SetMatrixTransform` has the compositor stretch the
+  last frame to the box: the picture is briefly the wrong aspect while a paused window resizes, never cut off.
+- Committing: GPUI's portal owns the DirectComposition device and `IDCompositionVisual` has no getter for it. A
+  `SetContent` is committed by `set_parent_origin((0, 0))` on the surface, which makes the portal place its visual again
+  and `Commit` (a root surface's parent origin is the window's top left, so nothing moves). Frames themselves need no
+  commit (`Present` on a composition swap chain).
+- Lost devices: if GPUI's device is lost, gpui-fast rebuilds its tree and gives the surface a new visual; the
+  compositor-recreated callback sets our swap chain on it. If *ours* is (`DXGI_ERROR_DEVICE_REMOVED`/`RESET` from
+  `Present`), frames stop and the next `tick` builds a new device and swap chain and attaches them.
+- `stopped` presents a black frame, so the next video does not open on the last one's picture.
+- Why not `appsink`: GStreamer has marked the shared-texture mode deprecated since 1.24 in favour of an `appsink`
+  taking `video/x-raw(memory:D3D11Memory)`. That needs libgstd3d11 through FFI (no gstreamer-rs binding), one device
+  shared with the pipeline through a `GstContext`, and our own NV12/P010 → RGB conversion and letterbox. The
+  deprecated mode is still in 1.28 and does all of that in the sink; `make_sink` checks for the property and fails
+  with a clear message if a release removes it.
+
+#### Assumed, not verified (first things to look at on a real Windows PC)
+
+1. gpui-fast's window composition works with Kanal's transparent window (`WindowBackgroundAppearance::Transparent`)
+   and DirectComposition is on (GPUI turns it off for some remote sessions and drivers; then `WinVideo::new` fails
+   with "window composition: …", and the player falls back to sound only, `NoPicture` in gst.rs).
+2. A swap chain made on *our* D3D11 device can be the content of a visual of GPUI's DirectComposition device (made on
+   GPUI's D3D11 device). DirectComposition allows it as far as the docs say; not tried.
+3. The legacy shared handle opens on the sink's device, i.e. both devices are on the same adapter (default adapter on
+   both; a hybrid-GPU laptop could put GStreamer elsewhere).
+4. Frame pacing: `Present(0)` from the streaming thread at the sink's clock; 1080p50 is untested, and so are tearing
+   and judder on 60 Hz screens.
+5. The commit trick above (`set_parent_origin`) keeps working in later gpui-fast releases.
+6. The rest of the Windows player (playbin3 on Windows, hardware decoders `d3d11h264dec`/`d3d12h264dec`, sound, the
+   decrypting proxy) is the Windows player's own work, not this module's.

@@ -2353,6 +2353,7 @@ dependencies = [
  "data-url",
  "futures",
  "gpui",
+ "gpui-fast",
  "gpui-pre-macros",
  "gpui_sum_tree",
  "html5ever",
@@ -2394,6 +2395,7 @@ dependencies = [
  "gpui",
  "gpui-base",
  "gpui-component-macros",
+ "gpui-fast",
  "gpui-kit-assets",
  "gpui-pre-macros",
  "gpui_sum_tree",
@@ -2808,7 +2810,9 @@ dependencies = [
  "gpui",
  "gpui-base",
  "gpui-component",
+ "gpui-fast",
  "gpui-fast-platform",
+ "gpui-fast-web",
  "gpui-kit-assets",
  "gpui-pre-macros",
  "gpui_platform",
@@ -2823,6 +2827,7 @@ checksum = "7bf6f23ad9a0092be888e41ae8d9b7f4eba4d269353c0e26490ed9e4aba0a874"
 dependencies = [
  "anyhow",
  "gpui",
+ "gpui-fast",
  "log",
  "reqwest",
  "rust-embed",
@@ -4075,6 +4080,7 @@ dependencies = [
 name = "kanal"
 version = "0.10.2"
 dependencies = [
+ "anyhow",
  "block2 0.6.2",
  "dirs 7.0.0",
  "futures",
@@ -4100,6 +4106,7 @@ dependencies = [
  "souvlaki",
  "wayland-backend",
  "wayland-client",
+ "windows 0.62.2",
  "windows-sys 0.61.2",
 ]
 

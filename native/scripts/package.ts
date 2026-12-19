@@ -86,9 +86,12 @@ writeFileSync(join(stage, "control/control"), [
 ].join("\n"));
 writeFileSync(join(stage, "debian-binary"), "2.0\n");
 
+// macOS's tar is bsdtar (it also drops Finder metadata); GNU tar, on a Linux CI runner, has no --no-mac-metadata
+const bsdtar = Bun.spawnSync(["/usr/bin/tar", "--version"]).stdout.toString().includes("bsdtar");
+
 function tar(dir: string, out: string): void {
   const r = Bun.spawnSync(["/usr/bin/tar", "--uid", "0", "--gid", "0", "--uname", "root", "--gname", "root", "--no-xattrs",
-    "--no-mac-metadata", "--format", "ustar", "-czf", out, "-C", dir, "."], { env: { ...process.env, COPYFILE_DISABLE: "1" } });
+    ...(bsdtar ? ["--no-mac-metadata"] : []), "--format", "ustar", "-czf", out, "-C", dir, "."], { env: { ...process.env, COPYFILE_DISABLE: "1" } });
   if (r.exitCode !== 0) throw new Error(`tar ${dir}: ${r.stderr.toString()}`);
 }
 tar(join(stage, "control"), join(stage, "control.tar.gz"));

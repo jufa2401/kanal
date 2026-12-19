@@ -1,0 +1,78 @@
+# Releases the TV app: push a tag tv-v<version> (the version in native/Cargo.toml) and this cross-builds the
+# distribution IPK (no H.264 decoder, native/docs/h264-variants.md), then attaches the .ipk, its .sha256 and the
+# Homebrew Channel repository JSON (repo.json) to a GitHub release. Needs the repository secret KANAL_DR_CLIENT_ID.
+name: Release TV
+
+on:
+  push:
+    tags: ["tv-v*"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-tv-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release-tv:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      KANAL_DR_CLIENT_ID: ${{ secrets.KANAL_DR_CLIENT_ID }}
+    defaults:
+      run:
+        working-directory: native
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tag matches native/Cargo.toml
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
+          [ "${GITHUB_REF_NAME}" = "tv-v${version}" ] || { echo "::error::tag ${GITHUB_REF_NAME} is not tv-v${version} (native/Cargo.toml)"; exit 1; }
+          [ -n "${KANAL_DR_CLIENT_ID}" ] || { echo "::error::repository secret KANAL_DR_CLIENT_ID is not set"; exit 1; }
+          echo "VERSION=${version}" >>"$GITHUB_ENV"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: armv7-unknown-linux-gnueabi
+
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+
+      - uses: oven-sh/setup-bun@v2
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-zigbuild
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native -> target/dist
+          key: tv-dist
+
+      - name: Build (distribution: no H.264 decoder; the LG CX has glibc 2.28)
+        run: cargo zigbuild --release --locked --target armv7-unknown-linux-gnueabi.2.28 --no-default-features --features sdl3 --target-dir target/dist
+
+      - name: Package the IPK
+        run: |
+          bun scripts/package.ts --dist
+          cd dist
+          ipk=$(ls dk.kanal.tv_${VERSION}_arm-dist.ipk)
+          sha256sum "$ipk" >"$ipk.sha256"
+          cd ..
+          scripts/repo-json.sh "dist/$ipk" "${GITHUB_REF_NAME}" >dist/repo.json
+          cat dist/repo.json
+
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          files=(dist/dk.kanal.tv_${VERSION}_arm-dist.ipk dist/dk.kanal.tv_${VERSION}_arm-dist.ipk.sha256 dist/repo.json)
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            gh release upload "${GITHUB_REF_NAME}" "${files[@]}" --clobber
+          else
+            gh release create "${GITHUB_REF_NAME}" "${files[@]}" --verify-tag --title "Kanal TV ${VERSION}" \
+              --notes "Kanal for LG webOS ${VERSION}: the distribution build (no H.264 decoder, so the scrub card shows the time only). Install through the Homebrew Channel: add https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/repo.json as a repository."
+          fi

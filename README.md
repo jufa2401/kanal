@@ -50,15 +50,20 @@ The user interface is in Danish, like DR's.
 
 ## Install
 
-There are no published downloads yet: build the app you want ([Build from source](#build-from-source)).
+The TV app has a release on GitHub for every tag `tv-v<version>`; for the macOS and Linux apps, build the app you want
+([Build from source](#build-from-source)).
 
 ### LG webOS TV (rooted)
 
 The TV app is a native ARM binary, so the TV must be rooted with the [webOS Homebrew project](https://www.webosbrew.org)
 (Homebrew Channel). It was written for webOS 5.6.2 on an LG CX; other models and versions may or may not work.
 
-1. Build the IPK: `native/dist/dk.kanal.tv_<version>_arm.ipk`.
-2. Install it like any Homebrew IPK: with [Dev Manager](https://github.com/webosbrew/dev-manager-desktop) from the webOS
+1. **Homebrew Channel (updates included):** in the Homebrew Channel open Settings › Repositories, add
+   `https://github.com/jufa2401/kanal/releases/latest/download/repo.json`, then install and update **Kanal** from the list.
+   The release carries the distribution build (no H.264 decoder: the scrub card shows the time only, see
+   [h264-variants](native/docs/h264-variants.md)), its `.sha256` and that `repo.json`. For the build with the scrub preview,
+   build the IPK yourself: `native/dist/dk.kanal.tv_<version>_arm.ipk`.
+2. Or install an IPK by hand like any Homebrew IPK: with [Dev Manager](https://github.com/webosbrew/dev-manager-desktop) from the webOS
    Homebrew project, `ares-install` from LG's webOS CLI, or the Homebrew Channel's install service with a URL and sha256.
 3. Open **Kanal** from the launcher. Log in under **Konto**.
 
@@ -125,6 +130,21 @@ SDL2 fallback and the artwork), so they are not shipped; the IPK holds the binar
 
 `scripts/package.ts` stops when `THIRD-PARTY-NOTICES-tv.txt` (`-tv-dist.txt` with `--dist`) no longer matches
 `Cargo.lock`: regenerate them with `bun scripts/licenses.ts all --write` (see [ACKNOWLEDGEMENTS.md](ACKNOWLEDGEMENTS.md)).
+
+### Releasing the TV app
+
+Bump `version` in `native/Cargo.toml` (and run the checks), push, then tag that commit and push the tag:
+
+```sh
+git tag tv-v<version> && git push origin tv-v<version>
+```
+
+[`.github/workflows/release-tv.yml`](.github/workflows/release-tv.yml) checks that the tag matches `native/Cargo.toml`,
+cross-builds the distribution IPK (the steps above), and creates the GitHub release with
+`dk.kanal.tv_<version>_arm-dist.ipk`, its `.sha256` and `repo.json`, the Homebrew Channel repository
+(`https://github.com/jufa2401/kanal/releases/latest/download/repo.json`: it always describes the newest release, so the
+Homebrew Channel shows the update). The build needs the repository secret `KANAL_DR_CLIENT_ID` (the DR client id above);
+`gh secret set KANAL_DR_CLIENT_ID -R jufa2401/kanal`.
 
 ### Desktop app
 

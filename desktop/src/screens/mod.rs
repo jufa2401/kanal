@@ -89,13 +89,15 @@ impl Video {
         Ok(())
     }
 
-    /// Plays `url` unless it plays already (a live preview that goes full screen)
+    /// Plays `url` unless it plays already (a live preview that goes full screen). What plays already may be a
+    /// muted preview clip (Forside's live tile, `play_clip`), so the sound goes back on
     pub fn tune(&mut self, url: &str) -> Result<(), String> {
         if self.url.as_deref() == Some(url) {
-            if let Some(p) = self.player.as_mut()
-                && p.state() == PlayState::Paused
-            {
-                p.play();
+            if let Some(p) = self.player.as_mut() {
+                p.set_muted(false);
+                if p.state() == PlayState::Paused {
+                    p.play();
+                }
             }
             return Ok(());
         }

@@ -1,19 +1,29 @@
 #!/usr/bin/env bash
-# Installs a built Linux release for the current user (no root): run on the Linux machine from desktop/.
-#   scripts/install-linux.sh [path/to/kanal]   (default: $CARGO_TARGET_DIR or target, release/kanal)
+# Installs a built Linux release for the current user (no root): run on the Linux machine from desktop/, or as
+# install.sh from an unpacked release tarball (scripts/package-linux.sh: the binary, icons/ and app.env beside it).
+#   scripts/install-linux.sh [path/to/kanal]   (default: $CARGO_TARGET_DIR or target, release/kanal; in a tarball ./kanal)
 # - binary            ~/.local/bin/kanal
 # - launcher          ~/.local/share/applications/<APP_ID>.desktop
 # - icons             ~/.local/share/icons/hicolor/<N>x<N>/apps/<APP_ID>.png (every size in icons/)
 # The app id is read from src/main.rs (`pub const APP_ID`): it is the Wayland app_id GPUI sets, and GNOME matches the
 # window to its launcher (and icon) by the .desktop file's basename / StartupWMClass, so all three must agree.
 set -euo pipefail
-cd "$(dirname "$0")/.."
-APP_ID=$(sed -n 's/^pub const APP_ID: &str = "\(.*\)";/\1/p' src/main.rs)
+here="$(cd "$(dirname "$0")" && pwd)"
+if [ -f "$here/app.env" ]; then
+  # A release tarball: APP_ID, NAME and COMMENT were written by package-linux.sh
+  cd "$here"
+  # shellcheck source=/dev/null
+  . ./app.env
+  BIN=${1:-./kanal}
+else
+  cd "$here/.."
+  APP_ID=$(sed -n 's/^pub const APP_ID: &str = "\(.*\)";/\1/p' src/main.rs)
+  BIN=${1:-${CARGO_TARGET_DIR:-target}/release/kanal}
+  NAME=$(sed -n 's/^product-name = "\(.*\)"/\1/p' Cargo.toml | head -1)
+  COMMENT=$(sed -n '/^\[package.metadata.packager\]/,/^\[/s/^description = "\(.*\)"/\1/p' Cargo.toml | head -1)
+fi
 [ -n "$APP_ID" ] || { echo "APP_ID not found in src/main.rs" >&2; exit 1; }
-BIN=${1:-${CARGO_TARGET_DIR:-target}/release/kanal}
 [ -x "$BIN" ] || { echo "no binary at $BIN (cargo build --release first)" >&2; exit 1; }
-NAME=$(sed -n 's/^product-name = "\(.*\)"/\1/p' Cargo.toml | head -1)
-COMMENT=$(sed -n '/^\[package.metadata.packager\]/,/^\[/s/^description = "\(.*\)"/\1/p' Cargo.toml | head -1)
 DATA=${XDG_DATA_HOME:-$HOME/.local/share}
 
 install -Dm755 "$BIN" "$HOME/.local/bin/kanal"

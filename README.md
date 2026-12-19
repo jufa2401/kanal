@@ -51,8 +51,9 @@ The user interface is in Danish, like DR's.
 
 ## Install
 
-The TV app has a release on GitHub for every tag `tv-v<version>`; for the macOS and Linux apps, build the app you want
-([Build from source](#build-from-source)).
+The [GitHub releases](https://github.com/jufa2401/kanal/releases) carry the TV app (tag `tv-v<version>`) and, from TV
+0.12.2 / desktop 0.10.2 on, the desktop app's distribution builds for macOS (Apple silicon) and Linux (x86_64) beside it,
+each with a `.sha256`. You can also build any of them yourself ([Build from source](#build-from-source)).
 
 ### LG webOS TV (rooted)
 
@@ -78,7 +79,7 @@ is left as it was. Remove the old app once Kanal has kept your login.
 
 ### macOS
 
-1. Build and package it: `desktop/dist/Kanal-macos.zip`.
+1. Download `Kanal-<version>-macos-arm64.zip` from the release (or build and package it: `desktop/dist/Kanal-macos.zip`).
 2. Unzip it and move **Kanal.app** to Applications.
 3. The app is not notarised (and signed ad hoc unless you sign it with your own identity). On the first start,
    right-click › Open, or run `xattr -dr com.apple.quarantine "Kanal.app"`.
@@ -90,9 +91,11 @@ you log in once more.
 
 ### Linux (Wayland)
 
-Build it on the machine (below), then `desktop/scripts/install-linux.sh` installs it for the current user:
-`~/.local/bin/kanal`, a launcher `~/.local/share/applications/dk.kanal.desktop.desktop` and the icons. Needs Wayland,
-Vulkan and GStreamer 1.x with the base, good, bad (waylandsink) and libav plugins. Data: `~/.local/share/dk.kanal.desktop`
+Download `kanal-<version>-linux-x86_64.tar.gz` from the release, unpack it and run `./install.sh` in it (or build it on
+the machine, below, and run `desktop/scripts/install-linux.sh`). It installs for the current user: `~/.local/bin/kanal`, a
+launcher `~/.local/share/applications/dk.kanal.desktop.desktop` and the icons. Needs Wayland, Vulkan and GStreamer 1.22
+or newer with the base, good (hlsdemux2), bad (waylandsink) and libav plugins; the release binary needs the glibc the
+release notes name (a recent distribution), else build it yourself. Data: `~/.local/share/dk.kanal.desktop`
 (an earlier build's dir is copied at the first start, the login included); log: `~/.local/state/dk.kanal.desktop/kanal.log`
 when started from the launcher. `cargo packager --release --formats deb,appimage` is configured in
 [desktop/Cargo.toml](desktop/Cargo.toml) but has never been run.
@@ -146,6 +149,16 @@ cross-builds the distribution IPK (the steps above), and creates the GitHub rele
 (`https://github.com/jufa2401/kanal/releases/latest/download/repo.json`: it always describes the newest release, so the
 Homebrew Channel shows the update). The build needs the repository secret `KANAL_DR_CLIENT_ID` (the DR client id above);
 `gh secret set KANAL_DR_CLIENT_ID -R jufa2401/kanal`.
+
+The desktop builds are added to that release by hand (bump `version` in `desktop/Cargo.toml` first), both the
+distribution variant (`--no-default-features --features h264-cisco`) with `KANAL_DR_CLIENT_ID` set:
+
+```sh
+desktop/scripts/remote-build.sh build --dist && desktop/scripts/bundle.sh --dist   # macOS: dist/Kanal-macos-dist.zip
+cd desktop && cargo build --release --no-default-features --features h264-cisco \
+  && scripts/package-linux.sh                                                     # Linux: dist/kanal-<version>-linux-x86_64.tar.gz
+gh release upload tv-v<version> <files and their .sha256>
+```
 
 ### Desktop app
 

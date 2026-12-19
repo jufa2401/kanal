@@ -155,8 +155,7 @@ distribution variant (`--no-default-features --features h264-cisco`) with `KANAL
 
 ```sh
 desktop/scripts/remote-build.sh build --dist && desktop/scripts/bundle.sh --dist   # macOS: dist/Kanal-macos-dist.zip
-cd desktop && cargo build --release --no-default-features --features h264-cisco \
-  && scripts/package-linux.sh                                                     # Linux: dist/kanal-<version>-linux-x86_64.tar.gz
+cd desktop && scripts/build-linux-release.sh   # Linux, with Docker: Debian 12 container (glibc 2.36) -> dist/kanal-<version>-linux-x86_64.tar.gz
 gh release upload tv-v<version> <files and their .sha256>
 ```
 

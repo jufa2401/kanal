@@ -330,7 +330,7 @@ pub fn report_position(http: &dyn Http, session: &dyn Session, item_id: &str, se
 }
 
 pub fn report_url(item_id: &str, seconds: f64) -> String {
-    // Unverified on the new backend (issue #1)
+    // The path and method DR's web app uses on the new backend (issue #1)
     format!(
         "{API}/account/profile/watched/{}?position={}&segments=drtv%2Coptedin&lang=da&device=web_browser&sub=Registered&geoLocation=dk",
         crate::api::http::url_encode(item_id),

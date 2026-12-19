@@ -890,12 +890,21 @@ pub mod tests {
 
     #[test]
     fn image_urls() {
-        let dr = "https://prod95-static.dr-massive.com/api/shain/v1/dataservice/ResizeImage/$value?Format='jpg'&Quality=85&ImageId='83005390'&EntityType='LinearSchedule'&Width=1920&Height=1080";
+        // A programme's picture as the new backend sends it (shain-api): fill and alignment already there, no format
+        let dr = "https://shain-api.drtv-platform.dr.dk/v1/dataservice/ResizeImage/$value?ResizeAction='fill'&HorizontalAlignment='center'\
+                  &VerticalAlignment='top'&Source=0&ImageId=%2701M904E1VZX2JM1HJ9VYH84JNF%27&entityId=%2700000000-0000-4000-8000-000000000001%27\
+                  &entityType=%27Item%27&Width=1024&Height=576";
         let out = image_url(dr, 520, 293, ImageFormat::Webp);
-        assert!(out.contains("Format='webp'&Quality=75&ImageId='83005390'"), "{out}");
-        assert!(out.contains("Width=520&Height=293"), "{out}");
-        assert!(out.ends_with("&ResizeAction='fill'&HorizontalAlignment='center'&VerticalAlignment='top'"), "{out}");
+        assert!(out.ends_with("&ImageId=%2701M904E1VZX2JM1HJ9VYH84JNF%27&entityId=%2700000000-0000-4000-8000-000000000001%27&entityType=%27Item%27&Width=520&Height=293&Format='webp'&Quality=75"), "{out}");
+        assert_eq!(out.matches("ResizeAction=").count(), 1, "{out}");
+        assert!(image_url(dr, 384, 216, ImageFormat::Jpg).ends_with("&Width=384&Height=216&Format='jpg'&Quality=75"));
         assert_eq!(image_url(dr, 1, 1, ImageFormat::Png).matches("Quality=85").count(), 1);
+        // The parameters already there are set in place
+        let set = "https://h/ResizeImage/$value?Format='jpg'&Quality=85&ImageId='1'&Width=1920&Height=1080";
+        assert_eq!(
+            image_url(set, 520, 293, ImageFormat::Webp),
+            "https://h/ResizeImage/$value?Format='webp'&Quality=75&ImageId='1'&Width=520&Height=293&ResizeAction='fill'&HorizontalAlignment='center'&VerticalAlignment='top'"
+        );
         // Not the image service: unchanged; empty stays empty
         assert_eq!(image_url("https://x.example/a.jpg", 10, 10, ImageFormat::Webp), "https://x.example/a.jpg");
         assert_eq!(image_url("", 10, 10, ImageFormat::Webp), "");

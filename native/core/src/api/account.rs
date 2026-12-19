@@ -435,7 +435,8 @@ impl Account {
     /// Reports the watched position to DR, so "Se videre" and resuming work on every device; the cached lists
     /// are dropped so the next look asks DR again
     pub fn report_position(&self, item_id: &str, seconds: f64) -> Result<(), HttpError> {
-        // Unverified on the new backend (issue #1)
+        // `PUT /account/profile/watched/{itemId}?position=` with the profile token, as DR's web app sends it to the new
+        // backend (its bundle, 2026-12-19); not yet seen answering a login (issue #1)
         let url = format!(
             "{API_LOGIN}/account/profile/watched/{}?position={}&segments=drtv%2Coptedin&lang=da&device=web_browser&sub=Registered&geoLocation=dk",
             url_encode(item_id),
@@ -508,7 +509,7 @@ impl Account {
         if is_marked(&self.profile_map("bookmarks")?, id) {
             return Ok(false);
         }
-        // Unverified on the new backend (issue #1)
+        // `PUT /account/profile/bookmarks/{itemId}` with the profile token, as DR's web app does (issue #1)
         self.inner.auth.send_with_login(Method::Put, &format!("{API_LOGIN}/account/profile/bookmarks/{}?{SHORT_LOGIN}", url_encode(id)))?;
         self.forget("bookmarks");
         Ok(true)
@@ -956,6 +957,43 @@ mod tests {
         let (acc, http) = rig(true);
         http.on(Method::Delete, API_LOGIN, Err(err(500, "")));
         assert_eq!(acc.remove_from_list(&ep).unwrap_err(), "Kunne ikke fjerne den lige nu. Prøv igen.");
+    }
+
+    /// Every write as DR's web app sends it to the new backend (paths and methods from its bundle, 2026-12-19):
+    /// `PUT watched/{itemId}?position=`, `PUT`/`DELETE bookmarks/{itemId}`, `DELETE continue-watching/{itemId}`, by UUID
+    /// on api.drtv-platform.dr.dk with the profile token
+    #[test]
+    fn writes_go_to_the_new_backend_by_uuid_with_the_profile_token() {
+        const EP: &str = "a33b651b-f7c8-4082-9001-df9fde8bee44";
+        const SHOW: &str = "00000000-0000-4000-8000-000000000077";
+        let new = "https://api.drtv-platform.dr.dk/api/account/profile";
+        let (acc, http) = rig(true);
+        http.once(Method::Get, &format!("{API_LOGIN}/account/profile/bookmarks?"), Ok("{}"));
+        http.on(Method::Get, &format!("{API_LOGIN}/account/profile/bookmarks/list"), Ok(r#"{"items": []}"#));
+        http.on(Method::Put, API_LOGIN, Ok(""));
+        http.on(Method::Delete, API_LOGIN, Ok(""));
+        let mut ep = item(EP, "episode", "Testprogram");
+        ep.show_id = Some(SHOW.into());
+        acc.report_position(EP, 61.7).unwrap();
+        assert!(acc.add_to_list(&ep).unwrap());
+        acc.remove_from_list(&ep).unwrap();
+        acc.remove_key(UserList::Continue, &ep).unwrap();
+        let writes: Vec<(Method, String, String)> = http
+            .requests()
+            .into_iter()
+            .filter(|r| r.method != Method::Get)
+            .map(|r| (r.method, r.url, r.headers.iter().find(|(k, _)| k == "Authorization").map(|(_, v)| v.clone()).unwrap_or_default()))
+            .collect();
+        let prof = "Bearer prof".to_string();
+        assert_eq!(
+            writes,
+            [
+                (Method::Put, format!("{new}/watched/{EP}?position=61&segments=drtv%2Coptedin&lang=da&device=web_browser&sub=Registered&geoLocation=dk"), prof.clone()),
+                (Method::Put, format!("{new}/bookmarks/{SHOW}?{SHORT_LOGIN}"), prof.clone()),
+                (Method::Delete, format!("{new}/bookmarks/{SHOW}?{SHORT_LOGIN}"), prof.clone()),
+                (Method::Delete, format!("{new}/continue-watching/{EP}?{SHORT_LOGIN}"), prof),
+            ]
+        );
     }
 
     #[test]

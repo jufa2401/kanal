@@ -311,7 +311,7 @@ Code: `src/app.rs` (the shell, = `main.ts`), `src/ui/` (framework), `src/views/`
   6.5 MB, a tile 0.3 MB), least recently drawn first.
 - Image requests and eviction age by drawn frames, not loop turns: the loop sleeps while idle, and a visible image
   must not count as stale because nothing was drawn.
-- DR's front page sends most rows without items (`next` = `/lists/<id>?page_size=24&page=1&sub=Anonymous`); the row
+- DR's front page sends most rows without items (`next` = `/lists/<uuid>?page=2&page_size=24`, its page 1 loaded); the row
   fetches them when it comes within two screens. `cargo test --release -- --ignored` checks the port against DR's
   live API from the Mac.
 

@@ -17,8 +17,8 @@ its key table (`sdlkeys.rs`).
 
 ## `api/search.rs`: DR's search
 
-- `search_url(term, session, logged_in)`: `GET {API}/v2/search?term=…&sessionId=…&include=tv%2Cmovies&group=true&max_results=24&device=web_browser&lang=da&sub=…`
-  (`Anonymous&segments=drtv%2Coptedout` or `Registered&segments=drtv%2Coptedin`). The request carries no login header.
+- `search_url(term, session, logged_in)`: `GET {API}/v2/search?term=…&sessionId=…&include=tv%2Cmovies&group=true&max_results=24&device=web_browser&lang=da&geoLocation=dk&sub=…`
+  on DR's new backend (`api.drtv-platform.dr.dk/api`) (`Anonymous2&segments=drtv%2Coptedout` or `Registered&segments=drtv%2Coptedin`). The request carries no login header.
 - `parse_search(body) -> Result<SearchResult, String>`: `{series, movies, playable}` of `SearchItem`
   (id, kind, title, subtitle, description, path, watch_path, duration, episode/season number, year, images
   tile/poster/wallpaper, show_id, event). Same reduction as the web app's `toItem` (`LinkItem`-style placeholder

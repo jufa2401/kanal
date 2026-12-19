@@ -1756,7 +1756,9 @@ mod tests {
         assert_eq!(prepare_stream(&Fake(HashMap::new()), &ts, 1080), Prepared::Play("https://h/live/m.m3u8".into()));
     }
 
-    /// A real episode from DR's front page, resolved as the player does (network): cargo test --release -- --ignored
+    /// A real episode from DR's front page, resolved as the player does, logged out (network): cargo test --release
+    /// -- --ignored. The new backend has no playback without a login, so the lookup says "Log ind for at afspille"
+    /// without asking DR; the page, its episodes and what comes next are read anonymously (`sub=Anonymous2`).
     #[test]
     #[ignore]
     fn live_episode_resolves_to_a_playable_stream() {
@@ -1766,19 +1768,13 @@ mod tests {
         let ep = front.rows.iter().flat_map(|r| r.items.iter()).find(|i| i.kind == "episode" && !i.path.is_empty()).expect("an episode").clone();
         let page = catalog::get_page(&net, &ep.path).unwrap();
         let item = page.item.expect("detail item");
-        println!("{} ({}): {} episodes, {} seasons, {} rows", item.title, item.kind, page.episodes.len(), page.seasons.len(), page.rows.len());
+        println!("{} ({}, {}): {} episodes, {} seasons, {} rows", item.title, item.kind, item.id, page.episodes.len(), page.seasons.len(), page.rows.len());
         assert!(!page.episodes.is_empty());
-        let pb = playstate::playback_cache().get(&net, &crate::api::playback::NoLogin, &item.id).unwrap();
-        let choice = choose(&pb, &playstate::wishes()).unwrap();
-        println!("streams: {:?}, subtitles {:?} of {:?}, access {:?}", choice.streams, choice.subtitles, choice.subtitle_options, choice.access_options);
-        let prepared = prepare_stream(&net, &choice.streams[0], 1080);
-        println!("prepared: {prepared:?}");
-        assert!(matches!(prepared, Prepared::Play(_)));
-        if let Some(f) = subtitle_file(&pb, choice.subtitles) {
-            let t = playback::load_track(&net, &f.url).unwrap();
-            println!("subtitles: {} ({})", f.url, if t.is_empty() { "empty" } else { "cues" });
-        }
+        assert!(item.id.len() == 36 && item.id.matches('-').count() == 4, "a UUID: {}", item.id);
+        let err = playstate::playback_cache().get(&net, &crate::api::playback::NoLogin, &item.id).unwrap_err();
+        assert_eq!(Failure::of_fetch(&err.message).message, crate::api::auth::text::LOGIN_TO_PLAY);
         println!("next: {:?}", catalog::get_next(&net, &item.id).map(|n| n.map(|n| n.title)));
+        // DR's related list wants a login on the new backend (401 logged out)
         println!("related: {:?}", catalog::get_related(&net, &item.id).map(|r| r.len()));
     }
 }

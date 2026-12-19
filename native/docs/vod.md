@@ -28,9 +28,12 @@ choice.access       // Access in use (Off/Spoken/Described/Signed/Syn)
 choice.subtitles    // Subtitles to show (Off/Foreign/All); choice.subtitle_options / access_options for the menu
 ```
 
-- Endpoint: logged in `GET {API}/account/items/{id}/videos?delivery=stream%2Cprogressive&resolution=HD-1080&device=hbbtv&sub=Registered&lang=da`
-  with `Authorization: Bearer <account token>` (401 → `Session::renew()` once, retry). Not logged in:
-  `GET {API}/items/{id}/videos?...&sub=Anonymous&lang=da` (not in the web app; checked live: answers without a token).
+- Endpoint (DR's new backend, `api.drtv-platform.dr.dk/api`, by the item's UUID): logged in
+  `GET {API}/account/items/{uuid}/videos?delivery=stream%2Cprogressive&resolution=HD-1080&device=hbbtv&sub=Registered&lang=da&geoLocation=dk`
+  with `Authorization: Bearer <account token>` (401 → `Session::renew()` once, retry). Not logged in there is no
+  playback: the new backend answers `/items/{uuid}/videos` with 400 "Cannot find the free offer" (`sub=Anonymous2`), so
+  `fetch_playback` fails at once with "Log ind for at afspille" (`Failure::of_fetch`, not retryable) without asking DR.
+  (The old backend's anonymous `/items/{id}/videos?sub=Anonymous` lookup went with it, issue #1.)
 - `choose` → `Err(Failure::only_dr())` ("Denne titel kan kun ses i DR's egen app.", not retryable) when the standard
   version has no hls/mp4/ts at all. Other messages: `FAIL_FETCH` ("Kunne ikke hente programmet"), `FAIL_PLAY`
   ("Programmet kan ikke afspilles lige nu"), `FAIL_STALLED` ("Programmet står stille"), all retryable via

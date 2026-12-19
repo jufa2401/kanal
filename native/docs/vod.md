@@ -172,35 +172,51 @@ videre tile resumes where it stopped whether prepared or not (the position only 
 A press while the preparation is still running is `cold` (the player fetches as before; the playback cache serves it if the worker
 got there first). Log: `prefetch: preparing the start of <title>`.
 
-## Preview clips and trailers (not yet on the TV)
+## Preview clips and trailers
 
 DR gives about one title in five a short preview clip (`Item::preview`, `customFields.ShortVideoUrl`: an HLS master of
 about 8 s, H.264 up to 1080p) and lists trailers by watch path (`Item::trailers`; none on any title checked in
 December 2026). When a clip starts and stops is core's `clip.rs` (`ClipRest`: after `REST_MS` of rest on the same
 clip, never while the video is not free, stopped when the focus moves or the screen is left, the picture fading out
-over `FADE_MS` once the clip shows; unit-tested). Indstillinger › Forhåndsvisninger (store key `previews`, `on` by
-default) switches it. The trailer button is core's `trailer.rs`.
+over `FADE_MS` once the clip shows; unit-tested), shared by the desktop app and the TV. Indstillinger › Forhåndsvisninger
+(store key `previews`, `on` by default) switches it. The trailer button is core's `trailer.rs`.
 
 - **Trailers: on the TV.** The detail page gets a "Trailer" button last in its row when DR lists one; OK resolves
   the first path with `catalog::item_at` on a worker and plays it in `VodPlayerView`, marked as a trailer
   (`trailer::as_trailer`), so `report` keeps no position for it and tells DR nothing (Se videre and the title's own
   resume position are untouched). No trailer: no button.
-- **Preview clips: desktop only. TODO (TV).** The desktop app plays them (`desktop/docs/video.md`, "Preview clips").
-  The TV does not, and Indstillinger hides the Forhåndsvisninger row there (`views/settings.rs` `shown_rows`),
-  because the one media-server pipeline cannot take them safely as it is:
-  1. There is no mute. `media.rs` has no volume or mute command, and whether `com.webos.media` honours one for a
-     single loaded title (and resets it for the next `load`) has not been tried on the TV. A clip with sound over a
-     page is not acceptable, and a mute that stuck would silence the next real title.
-  2. One pipeline, owned in turn by the live preview (`livehub`), the full-screen players and `vodhold` (a paused
-     title held after Back). A clip would be a fourth owner that must give way to every one of them; a mistake there
-     breaks real playback, which cannot be tested from here.
-  3. Cost on the start that matters: every clip is an `unload` + `load` of the hardware pipeline (a second or more on
-     the TV), so OK on Afspil right after a clip started would wait for the clip's teardown, against the measured
-     `ok->picture` times (above).
-  To add it: a muted load in `media.rs` (tried on the TV first, including that the next load has sound), a
-  `Cmd::PlayClip` the shell sends only while `sync_video` would stop the stream anyway (no live view in front, no
-  player open, nothing held), the video window set to the hero tile or the backdrop, and `ClipRest` driving it from
-  `views/page.rs` (hero row) and `views/detail.rs` as the desktop does.
+- **Preview clips: on both apps.** The desktop app plays them on its one player (`desktop/docs/video.md`, "Preview
+  clips"); the TV does since 0.11.4 (built and unit-tested on the host, **pending TV test**: the checklist below).
+  Where: Forside's hero banner (while the focus is on it, not in the menu or on a row) and a detail page's backdrop
+  (while the focus is on the buttons). The TV's picture fades out over the clip; the carousel waits while a clip plays.
+
+### On the TV (`views/clip.rs`, `media.rs`)
+
+The TV has one media-server pipeline, so a clip never takes it from anything and anything takes it from a clip:
+
+1. **Free means idle.** A clip starts only while nothing is loaded (`Status::idle`: state `starter` or `stoppet`:
+   no live stream, no title, no title held after Back, `vodhold`) or its own clip is. It stops only its own clip.
+2. **Everything else wins.** A player pushed on top hides the screen, which stops the clip before the player's load
+   (`Cmd::Stop` then `Cmd::Play*` sent in one frame boil down to the load in `media::coalesce`, so Afspil right after a clip should cost the
+   one `unload` that every title start already pays, not a second one). The app going to the background stops it too.
+   `Cmd::PlayClip` ends a `vodhold` hold like any other load.
+3. **Never with sound.** The media thread mutes the clip (`setAudioMute`, else `setVolume 0`) before it plays; if the
+   media server takes neither, the clip is unloaded and reported failed (`klippet kunne ikke gøres lydløst`), so it is
+   never played. The first title after a clip asks for its sound again (`mute false`) in case the media server kept the
+   mute. The clip loops: at `endOfStream` the thread seeks to 0 and plays.
+4. **Where.** The video window is moved to the picture's place while a clip plays (`LiveState::video`, the log's
+   `video window x y w h` line) and back to full screen when it stops. The clip's 16:9 frame is as wide as the picture and
+   centred on it: over Forside's 1920x840 banner that is a 1920x1080 window at y=-120 (minus the banner's scroll
+   offset); over a detail page's backdrop the same. The screen clears the picture's rectangle to transparent
+   (`Gfx::punch`) once the first frame shows and draws the picture over it at the fading opacity, so only the
+   banner's rectangle shows the clip.
+5. **Log.** `clip <url>` when one starts; `clip <url>: failed: <error>` or `clip <url>: gone (<state>)` when it does
+   not play.
+
+Not tried on a real TV when this was written, so check on the first run: that the mute sticks and the next title has
+sound; that a window placed partly above the screen (y=-120) is accepted by `SDL_webOSSetExportedWindow` (if not, clamp the
+window to the screen and crop with the source rect); the time from OK on Afspil right after a clip to the first picture
+(`start:` log lines) against the measured `ok->picture` times above.
 
 ## Unverified on the TV (media server)
 

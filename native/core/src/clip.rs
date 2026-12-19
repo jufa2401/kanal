@@ -10,8 +10,8 @@
 //! - A clip that failed is not tried again until the focus has moved away.
 //! - The picture stays on until the clip's first frame is on screen, then fades out over `FADE_MS` to show it.
 //!
-//! The desktop app plays it (`desktop/src/screens/clip.rs`). The TV does not yet: see `native/docs/vod.md` ("Preview
-//! clips") for why.
+//! The desktop app plays it (`desktop/src/screens/clip.rs`) and so does the TV (`native/src/views/clip.rs`); see
+//! `native/docs/vod.md` ("Preview clips").
 
 use crate::api::catalog::Item;
 

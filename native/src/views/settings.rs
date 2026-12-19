@@ -19,10 +19,9 @@ fn row_value(settings: &Settings, id: SettingId) -> String {
     if id == SettingId::About { APP_VERSION.to_string() } else { settings.value_label(id) }
 }
 
-/// The rows the TV shows now: core's, without Forhåndsvisninger (the TV plays no preview clips yet: its one media
-/// pipeline has no muted second stream to give them, docs/vod.md "Preview clips")
+/// The rows the TV shows: core's (Forhåndsvisninger included since the TV plays preview clips, views/clip.rs)
 fn shown_rows(settings: &Settings) -> Vec<&'static Setting> {
-    settings.rows().into_iter().filter(|s| s.id != SettingId::Previews).collect()
+    settings.rows()
 }
 
 // The web app's layout (bolli.css .bd-settings-*) x 1.5
@@ -321,11 +320,10 @@ mod tests {
     }
 
     #[test]
-    fn forhandsvisninger_is_not_offered_on_the_tv() {
+    fn forhandsvisninger_is_offered_on_the_tv() {
         let (s, _) = rig();
-        assert!(s.rows().iter().any(|r| r.id == SettingId::Previews), "core has the row (the desktop shows it)");
-        assert!(!shown_rows(&s).iter().any(|r| r.id == SettingId::Previews));
-        assert_eq!(shown_rows(&s).len(), s.rows().len() - 1);
+        assert!(shown_rows(&s).iter().any(|r| r.id == SettingId::Previews));
+        assert_eq!(shown_rows(&s).len(), s.rows().len());
     }
 
     #[test]

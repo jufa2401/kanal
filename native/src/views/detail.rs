@@ -17,7 +17,11 @@
 //!
 //! Trailer: when DR lists a trailer for the title (core's `trailer`), a "Trailer" button comes last in the row; OK
 //! looks its page up on a worker and plays it in the on-demand player, which keeps no position for it. Without one
-//! there is no button. (Preview clips, which the desktop plays over the backdrop, are not on the TV yet: docs/vod.md.)
+//! there is no button.
+//!
+//! Preview clip: while the focus is on the buttons (the backdrop in view), a title with DR's short clip plays it
+//! muted and looping in place of the backdrop once the focus has rested there (`views/clip.rs`; Indstillinger ›
+//! Forhåndsvisninger).
 
 use crate::api::catalog::{self, Item, Page, Row, RowKind, Season, format_duration};
 use crate::jobs::Pending;
@@ -27,6 +31,7 @@ use crate::series::{self, SeasonPick, UpNext};
 use crate::ui::anim::Anim;
 use crate::ui::gfx::{black, rect, rgba, white};
 use crate::ui::row::RowView;
+use crate::views::clip::Clip;
 use crate::ui::theme::*;
 use crate::ui::view::{Action, Ctx, Key, View};
 use crate::ui::widgets::{BUTTON_H, ButtonRow, draw_season_tabs, measure_season_tabs};
@@ -216,6 +221,8 @@ pub struct DetailView {
     /// The Trailer button (None: DR lists no trailer for the title) and the trailer's page being looked up
     trailer_button: Option<usize>,
     trailer_job: Pending<Option<Item>>,
+    /// The title's preview clip over the backdrop
+    clip: Clip,
     /// Where the user is in the season shown (None: no episodes)
     plan: Option<UpNext>,
     /// The page chose the season by itself (the one last watched, the next after a finished one); the user moving
@@ -258,6 +265,7 @@ impl DetailView {
             list_title: String::new(),
             trailer_button: None,
             trailer_job: Pending::none(),
+            clip: Clip::default(),
             plan: None,
             auto_season: true,
         }
@@ -570,7 +578,8 @@ impl View for DetailView {
         }
     }
 
-    fn hide(&mut self, _ctx: &mut Ctx) {
+    fn hide(&mut self, ctx: &mut Ctx) {
+        self.clip.leave(ctx);
         self.prepare.cancel();
         // A trailer still being looked up does not start after the user has gone elsewhere
         self.trailer_job = Pending::none();
@@ -578,16 +587,22 @@ impl View for DetailView {
 
     fn update(&mut self, ctx: &mut Ctx) {
         self.actions.update(ctx);
-        if let Some(answer) = self.list_check.poll() {
-            if let (Ok(Some(on)), Some(b)) = (answer, self.list.as_mut()) {
-                if b.known(on) {
+        // The backdrop's clip while the focus rests on the buttons
+        let want = self
+            .item
+            .as_ref()
+            .filter(|_| self.zone == Zone::Buttons)
+            .and_then(|it| kanal_core::clip::of(it, crate::session::settings().previews()).map(str::to_string));
+        let focused = self.has_focus;
+        self.clip.update(ctx, want.as_deref(), focused, rect(0, 0, W, BACKDROP_H));
+        if let Some(answer) = self.list_check.poll()
+            && let (Ok(Some(on)), Some(b)) = (answer, self.list.as_mut())
+                && b.known(on) {
                     self.sync_list_button();
                     ctx.animate(Duration::from_millis(100));
                 }
-            }
-        }
-        if let Some(answer) = self.list_toggle.poll() {
-            if let Some(b) = self.list.as_mut() {
+        if let Some(answer) = self.list_toggle.poll()
+            && let Some(b) = self.list.as_mut() {
                 // (A job that failed outright: back to what the button was)
                 let toggled = answer.unwrap_or_else(|_| Toggled { on: !b.is_on(), toast: kanal_core::misc::toasts::TOAST_ADD_FAILED.to_string() });
                 b.done(&toggled);
@@ -597,7 +612,6 @@ impl View for DetailView {
                 self.sync_list_button();
                 ctx.animate(Duration::from_millis(100));
             }
-        }
         match self.trailer_job.poll() {
             Some(Ok(Some(t))) => ctx.act(Action::Play(Box::new(VodPlayerView::new(t, Vec::new())))),
             Some(Ok(None)) => ctx.toast("Traileren findes ikke hos DR."),
@@ -620,12 +634,11 @@ impl View for DetailView {
             None => {}
         }
         let now = self.now_ms(ctx);
-        if let Some(i) = self.pick.poll(now) {
-            if let Some(s) = self.seasons.get(i) {
+        if let Some(i) = self.pick.poll(now)
+            && let Some(s) = self.seasons.get(i) {
                 let (path, k) = (s.path.clone(), i);
                 self.season_pending = ctx.jobs.run(move |net| catalog::get_page(net, &path).map(|p| (k, p)));
             }
-        }
         if let Some(Ok((k, page))) = self.season_pending.poll() {
             // Only the season the tabs still rest on
             if k == self.pick.index {
@@ -674,8 +687,10 @@ impl View for DetailView {
         }
         if let Some(item) = &self.item {
             let url = banner_image(item);
+            // A preview clip under the backdrop: the picture fades out over it
+            self.clip.punch(ctx, rect(0, 0, W, BACKDROP_H));
             if let Some((tex, fade)) = ctx.images.get(&url) {
-                ctx.gfx.image(tex, rect(0, 0, W, BACKDROP_H), fade);
+                ctx.gfx.image(tex, rect(0, 0, W, BACKDROP_H), fade * self.clip.alpha());
             }
         }
         // The shade: dark on the left for the text, dark below for the rows
@@ -714,7 +729,7 @@ impl View for DetailView {
             if let Some(r) = row {
                 if y + pitch > 0 && y < H {
                     r.draw(ctx, y);
-                } else if y >= H && y < 2 * H {
+                } else if (H..2 * H).contains(&y) {
                     r.prefetch(ctx);
                 }
             }

@@ -2,6 +2,9 @@
 //! the top banner, a carousel that moves on by itself while it is on screen (cross-fading to the next image once
 //! it has loaded); rows below load as they come near the screen. The focused row's top lands at SCROLL_TOP while
 //! the menu slides away; at the top the page rests.
+//!
+//! Preview clip: once the focus has rested on the banner, a banner with DR's short clip plays it muted and looping in
+//! place of its picture (`views/clip.rs`; Indstillinger › Forhåndsvisninger); the carousel waits while it plays.
 
 use crate::api::catalog::{self, Item, Page, RowKind, Source, UserList};
 use crate::api::kept::{self, KEEP_MS, KEEP_ROWS, Kept, same_ids};
@@ -11,7 +14,8 @@ use crate::ui::gfx::{black, rect, rgba, scaled, white};
 use crate::ui::row::RowView;
 use crate::ui::theme::*;
 use crate::ui::view::{Action, Ctx, Key, View};
-use crate::session::ListChange;
+use crate::session::{self, ListChange};
+use crate::views::clip::Clip;
 use crate::views::holdpanel::{OpenWith, hold_key};
 use crate::views::personal::ListActions;
 use std::time::{Duration, Instant};
@@ -106,8 +110,16 @@ impl Hero {
         }
     }
 
-    fn draw(&mut self, ctx: &mut Ctx, y: i32) {
+    /// The clip of the banner shown, when Forhåndsvisninger is on
+    fn clip(&self) -> Option<String> {
+        kanal_core::clip::of(&self.items[self.index], session::settings().previews()).map(str::to_string)
+    }
+
+    fn draw(&mut self, ctx: &mut Ctx, y: i32, clip: &Clip) {
         let img = rect(0, y, HERO_IMG_W, HERO_IMG_H);
+        // A preview clip under the picture: the picture fades out over it
+        clip.punch(ctx, img);
+        let over = clip.alpha();
         // The wanted image fades in over the shown one once it is here
         let want = self.url(self.index);
         if self.shown != Some(self.index) && ctx.images.get(&want).is_some() {
@@ -119,16 +131,14 @@ impl Hero {
         if self.fade.moving() {
             ctx.animate(Duration::from_millis(30));
         }
-        if let (Some(from), true) = (self.from, self.fade.moving()) {
-            if let Some((tex, _)) = ctx.images.get(&self.url(from)) {
-                ctx.gfx.image(tex, img, 1.0);
+        if let (Some(from), true) = (self.from, self.fade.moving())
+            && let Some((tex, _)) = ctx.images.get(&self.url(from)) {
+                ctx.gfx.image(tex, img, over);
             }
-        }
-        if let Some(i) = self.shown {
-            if let Some((tex, _)) = ctx.images.get(&self.url(i)) {
-                ctx.gfx.image(tex, img, self.fade.value());
+        if let Some(i) = self.shown
+            && let Some((tex, _)) = ctx.images.get(&self.url(i)) {
+                ctx.gfx.image(tex, img, self.fade.value() * over);
             }
-        }
         // Next and previous ahead, so moving rarely waits
         if self.shown == Some(self.index) && !self.fade.moving() {
             ctx.images.prefetch(&self.url(self.index + 1));
@@ -213,6 +223,8 @@ pub struct PageView {
     /// When the page was last stored or changed, and what it looked like then (the idle time before it is stored)
     keep_at: Option<Instant>,
     sig: usize,
+    /// The banner's preview clip
+    clip: Clip,
 }
 
 impl PageView {
@@ -236,6 +248,7 @@ impl PageView {
             fresh: None,
             keep_at: None,
             sig: 0,
+            clip: Clip::default(),
         }
     }
 
@@ -257,11 +270,10 @@ impl PageView {
         self.status = LoadStatus::default();
         self.page = Some(page.clone());
         let mut rows = page.rows.into_iter().enumerate().peekable();
-        if let Some((_, first)) = rows.peek() {
-            if first.kind == RowKind::Hero && !first.items.is_empty() {
+        if let Some((_, first)) = rows.peek()
+            && first.kind == RowKind::Hero && !first.items.is_empty() {
                 self.hero = Some(Hero::new(rows.next().unwrap().1.items));
             }
-        }
         self.rows = rows
             .map(|(i, row)| match kept.as_ref().and_then(|k| k.get(i).cloned().flatten()) {
                 Some(items) => RowView::kept(row, items),
@@ -427,8 +439,9 @@ impl View for PageView {
         }
     }
 
-    fn hide(&mut self, _ctx: &mut Ctx) {
+    fn hide(&mut self, ctx: &mut Ctx) {
         self.shown = false;
+        self.clip.leave(ctx);
         // A page with other rows than the stored one is built now that nobody sees it
         self.rebuild();
     }
@@ -491,11 +504,18 @@ impl View for PageView {
             }
             y += row_pitch(self.rows[i].data.kind);
         }
-        if self.shown && self.focus == -1 {
-            if let Some(h) = &mut self.hero {
-                h.autoplay(ctx);
+        // The banner's clip once the focus rests on it (the carousel waits while one plays)
+        let want = self.hero.as_ref().filter(|_| self.focus == -1).and_then(Hero::clip);
+        let at = rect(0, -(self.offset.value() as i32), HERO_IMG_W, HERO_IMG_H);
+        self.clip.update(ctx, want.as_deref(), self.shown && self.has_focus, at);
+        if self.shown && self.focus == -1
+            && let Some(h) = &mut self.hero {
+                if self.clip.on() {
+                    h.next_at = Instant::now() + HERO_ADVANCE;
+                } else {
+                    h.autoplay(ctx);
+                }
             }
-        }
     }
 
     fn draw(&mut self, ctx: &mut Ctx) {
@@ -503,11 +523,10 @@ impl View for PageView {
             ctx.animate(Duration::from_millis(30));
         }
         let offset = self.offset.value() as i32;
-        if let Some(h) = &mut self.hero {
-            if offset < HERO_IMG_H {
-                h.draw(ctx, -offset);
+        if let Some(h) = &mut self.hero
+            && offset < HERO_IMG_H {
+                h.draw(ctx, -offset, &self.clip);
             }
-        }
         if !self.title.is_empty() && self.hero.is_none() {
             let t = self.title.clone();
             ctx.gfx.text(F_PAGE_TITLE, &t, PAD, 36 - offset, white(1.0));
@@ -520,7 +539,7 @@ impl View for PageView {
             let pitch = row_pitch(self.rows[i].data.kind);
             if y + pitch > 0 && y < H {
                 self.rows[i].draw(ctx, y);
-            } else if y >= H && y < H + IMAGE_AHEAD {
+            } else if (H..H + IMAGE_AHEAD).contains(&y) {
                 self.rows[i].prefetch(ctx);
             }
             y += pitch;

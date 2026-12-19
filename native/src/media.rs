@@ -26,6 +26,9 @@ pub enum Cmd {
     Play { master: String, max_height: u32 },
     /// On demand: the address as it is (HLS master, MP4, TS variant); start_pos: milliseconds
     PlayVod { url: String, start_pos: u64 },
+    /// A preview clip (`kanal_core::clip`): loaded like a title, muted before it plays (never played with sound:
+    /// when the media server takes no mute it is unloaded and reported failed), and looping at its end
+    PlayClip { url: String },
     Pause,
     /// Continues after Pause, or plays again from the start after the end
     Resume,
@@ -65,6 +68,15 @@ pub struct Status {
     /// The stream reached its end (`endOfStream`)
     #[allow(dead_code)]
     pub ended: bool,
+    /// The address loaded with `PlayClip` (empty: what is loaded, if anything, is not a clip)
+    pub clip: String,
+}
+
+impl Status {
+    /// Nothing is loaded (a clip may start without taking the video from anything)
+    pub fn idle(&self) -> bool {
+        matches!(self.state.as_str(), "starter" | "stoppet")
+    }
 }
 
 /// An event of the media server's subscription, reduced to what the player needs
@@ -152,11 +164,11 @@ pub fn apply_event(st: &mut Status, ev: &MediaEvent) {
 /// A burst of commands (zaps, seek key repeats) boils down to what matters: everything before the last
 /// load/stop is moot, and consecutive seeks are one
 pub fn coalesce(cmds: Vec<Cmd>) -> Vec<Cmd> {
-    let quit = cmds.iter().any(|c| *c == Cmd::Quit);
+    let quit = cmds.contains(&Cmd::Quit);
     if quit {
         return vec![Cmd::Quit];
     }
-    let from = cmds.iter().rposition(|c| matches!(c, Cmd::Play { .. } | Cmd::PlayVod { .. } | Cmd::Stop)).unwrap_or(0);
+    let from = cmds.iter().rposition(|c| matches!(c, Cmd::Play { .. } | Cmd::PlayVod { .. } | Cmd::PlayClip { .. } | Cmd::Stop)).unwrap_or(0);
     let mut out: Vec<Cmd> = Vec::new();
     for c in cmds.into_iter().skip(from) {
         if let (Cmd::Seek(_), Some(Cmd::Seek(_))) = (&c, out.last()) {
@@ -179,6 +191,11 @@ pub fn load_payload(uri: &str, app_id: &str, window_id: &str, live: bool) -> Str
         option["mediaTransportType"] = "HLS".into();
     }
     serde_json::json!({"uri": uri, "type": "media", "payload": {"option": option}}).to_string()
+}
+
+/// Mutes (or unmutes) the loaded title: `setAudioMute`, else `setVolume`. True when the media server took one.
+fn mute(control: &impl Fn(&str, &str, &str) -> bool, id: &str, on: bool) -> bool {
+    control("setAudioMute", id, &format!(",\"mute\":{on}")) || control("setVolume", id, &format!(",\"volume\":{}", if on { 0 } else { 100 }))
 }
 
 /// Whether a luna reply says returnValue true
@@ -297,6 +314,9 @@ fn run(app_id: String, window_id: String, net: Net, cmds: Receiver<Cmd>, status:
     let mut start_pos: u64 = 0;
     // A start position the media server refused before play: asked again with the first position update
     let mut retry_seek: Option<u64> = None;
+    // A clip is loaded (muted, loops at its end); a clip was muted since the last title (the next one asks for its sound)
+    let mut clip = false;
+    let mut after_clip = false;
     'outer: loop {
         // The media server's events, between commands
         luna.pump();
@@ -348,6 +368,13 @@ fn run(app_id: String, window_id: String, net: Net, cmds: Receiver<Cmd>, status:
                         set(&status, |s| apply_event(s, &ev));
                     }
                 }
+                MediaEvent::EndOfStream if clip => {
+                    // A clip loops: from the start again
+                    if let Some(id) = media_id.as_deref() {
+                        control("seek", id, ",\"position\":0");
+                        control("play", id, "");
+                    }
+                }
                 MediaEvent::Duration(_) | MediaEvent::EndOfStream | MediaEvent::Paused | MediaEvent::Playing => {
                     crate::log(&format!("media event: {}", e.chars().take(160).collect::<String>()));
                     set(&status, |s| apply_event(s, &ev));
@@ -380,8 +407,10 @@ fn run(app_id: String, window_id: String, net: Net, cmds: Receiver<Cmd>, status:
                         unload(&id);
                     }
                     load = Load::None;
+                    clip = false;
                     set(&status, |s| {
                         s.state = "stoppet".into();
+                        s.clip.clear();
                         s.vod = false;
                         s.paused = false;
                         s.ended = false;
@@ -455,14 +484,16 @@ fn run(app_id: String, window_id: String, net: Net, cmds: Receiver<Cmd>, status:
                         Load::None => {}
                     }
                 }
-                Cmd::Play { .. } | Cmd::PlayVod { .. } => {
+                Cmd::Play { .. } | Cmd::PlayVod { .. } | Cmd::PlayClip { .. } => {
                     let t0 = Instant::now();
                     zapped_at = t0;
                     let (target, live, max_height, from) = match &cmd {
                         Cmd::Play { master, max_height } => (master.clone(), true, *max_height, 0),
                         Cmd::PlayVod { url, start_pos } => (url.clone(), false, 0, *start_pos),
+                        Cmd::PlayClip { url } => (url.clone(), false, 0, 0),
                         _ => unreachable!(),
                     };
+                    clip = matches!(cmd, Cmd::PlayClip { .. });
                     set(&status, |s| {
                         s.state = "indlæser".into();
                         s.error.clear();
@@ -475,6 +506,7 @@ fn run(app_id: String, window_id: String, net: Net, cmds: Receiver<Cmd>, status:
                         s.duration_ms = 0;
                         s.paused = false;
                         s.ended = false;
+                        s.clip = if clip { target.clone() } else { String::new() };
                     });
                     if let Some(t) = sub.take() {
                         luna.cancel(t);
@@ -534,6 +566,24 @@ fn run(app_id: String, window_id: String, net: Net, cmds: Receiver<Cmd>, status:
                         });
                         continue;
                     };
+                    if clip {
+                        after_clip = true;
+                    }
+                    if clip && !mute(&control, &id, true) {
+                        // Never a clip with sound
+                        unload(&id);
+                        clip = false;
+                        set(&status, |s| {
+                            s.state = "fejl".into();
+                            s.error = "klippet kunne ikke gøres lydløst".into();
+                        });
+                        continue;
+                    }
+                    if !clip && after_clip {
+                        // The title after a clip: its sound asked for, in case the media server kept the clip's mute
+                        mute(&control, &id, false);
+                        after_clip = false;
+                    }
                     match luna.subscribe("luna://com.webos.media/subscribe", &format!("{{\"mediaId\":{}}}", json_str(&id)), events.clone()) {
                         Ok(t) => sub = Some(t),
                         Err(e) => crate::log(&e),

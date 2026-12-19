@@ -6,7 +6,7 @@ use crate::media::Cmd;
 
 /// Every command to the media server passes here: a load or a stop ends the hold
 pub fn note_cmd(cmd: &Cmd) {
-    if matches!(cmd, Cmd::Play { .. } | Cmd::PlayVod { .. } | Cmd::Stop) {
+    if matches!(cmd, Cmd::Play { .. } | Cmd::PlayVod { .. } | Cmd::PlayClip { .. } | Cmd::Stop) {
         global().let_go();
     }
 }

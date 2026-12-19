@@ -1,6 +1,7 @@
 //! The screens (ports of src/dr/views/*.ts)
 
 pub mod account;
+pub mod clip;
 pub mod detail;
 pub mod grid;
 pub mod guide;

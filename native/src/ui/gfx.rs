@@ -161,6 +161,18 @@ impl Gfx {
         unsafe { (self.sdl.set_clip_rect)(self.ren, r.as_ref().map_or(std::ptr::null(), |r| r as *const Rect)) };
     }
 
+    /// r cleared to transparent (the video plane shows through it): a preview clip under a picture
+    pub fn punch(&mut self, r: Rect) {
+        if r.w <= 0 || r.h <= 0 {
+            return;
+        }
+        unsafe {
+            (self.sdl.set_draw_blend_mode)(self.ren, sdl::BLENDMODE_NONE);
+            (self.sdl.set_draw_color)(self.ren, 0, 0, 0, 0);
+            (self.sdl.fill_rect)(self.ren, &r);
+        }
+    }
+
     pub fn fill(&mut self, r: Rect, c: Color) {
         if c.a == 0 || r.w <= 0 || r.h <= 0 {
             return;

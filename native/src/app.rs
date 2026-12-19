@@ -415,10 +415,13 @@ impl App {
         if v.release_ok {
             self.keys.release();
         }
-        if v.stop_live {
-            if let Some(cmd) = self.hub.borrow_mut().release() {
+        if v.stop_live
+            && let Some(cmd) = self.hub.borrow_mut().release() {
                 self.media.send(cmd);
             }
+        if edge == Edge::Background && !self.live.status.clip.is_empty() {
+            // A preview clip does not play on behind the app (the screen starts it again once the focus moves)
+            self.media.send(Cmd::Stop);
         }
         if v.pause_vod && self.live.status.state == "spiller" && !self.live.status.paused {
             self.media.send(Cmd::Pause);
@@ -895,11 +898,10 @@ impl App {
             // (Built at once: Back from a pushed screen finds it)
             let current = self.current;
             self.section(current);
-            if self.stack.is_empty() {
-                if let Some(v) = self.sections.get_mut(current) {
+            if self.stack.is_empty()
+                && let Some(v) = self.sections.get_mut(current) {
                     v.show(ctx!(env, &self.live));
                 }
-            }
         }
         env.redraw_until = env.redraw_until.max(Instant::now() + Duration::from_millis(300));
     }
@@ -929,14 +931,13 @@ impl App {
     /// page's backdrop picture is asked for when the TV has the memory (main.ts `onPageAhead`)
     fn prefetching(&mut self, env: &mut Env) {
         let now = self.now_ms();
-        if let Some(target) = self.prefetch.poll(now) {
-            if !self.ahead.waiting() {
+        if let Some(target) = self.prefetch.poll(now)
+            && !self.ahead.waiting() {
                 self.ahead = env.jobs.run(move |net: &Net| match target {
                     Target::Page(path) => Ok(catalog::get_page(net, &path).ok().and_then(|p| p.item).map(|it| crate::ui::theme::banner_image(&it))),
                     Target::List(row) => Ok(catalog::get_list_page(net, *row, 1).ok().and(None)),
                 });
             }
-        }
         if let Some(item) = self.start_rest.poll(now) {
             // The playback info and the HLS playlists of what OK plays (within the memory gate); the newest wins, an
             // older worker that is still running finds it is no longer wanted
@@ -1009,12 +1010,11 @@ impl App {
             let hub = self.hub.clone();
             hub.borrow_mut().update(ctx!(env, &self.live));
         }
-        if let Some((id, at)) = self.pending_section {
-            if Instant::now() >= at {
+        if let Some((id, at)) = self.pending_section
+            && Instant::now() >= at {
                 self.switch_section(env, id);
                 self.update_menu();
             }
-        }
         top_of(&mut self.stack, &mut self.sections, self.current).update(ctx!(env, &self.live));
         self.act(env);
         let showing = self.shell.toast_text().is_some();
@@ -1152,7 +1152,7 @@ pub fn run() -> Result<(), String> {
             minute = now_minute;
             app.draw(&mut env);
             frames += 1;
-            if frames % 600 == 0 {
+            if frames.is_multiple_of(600) {
                 crate::log(&format!("frames {frames}, images {} ({} MB)", env.images.loaded, env.images.bytes() / 1_048_576));
             }
         }

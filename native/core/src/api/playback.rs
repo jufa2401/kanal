@@ -721,19 +721,20 @@ pub fn parse_master(text: &str, base: &str) -> VodMaster {
     out
 }
 
-/// The best variant up to max_height (most bandwidth among the highest), the lowest when all are higher
+/// The best variant up to max_height that this device decodes (`hls::decodes`): the highest, of those the most
+/// efficient codec (AV1, HEVC, H.264), of those the most bandwidth; the lowest when all are higher. When it decodes
+/// none of them, all count
 pub fn pick_variant(variants: &[VodVariant], max_height: u32) -> Option<&VodVariant> {
-    let mut best: Option<&VodVariant> = None;
-    let mut lowest: Option<&VodVariant> = None;
-    for v in variants {
-        if lowest.is_none_or(|l| v.bandwidth < l.bandwidth) {
-            lowest = Some(v);
-        }
-        if v.height <= max_height && best.is_none_or(|b| v.height > b.height || (v.height == b.height && v.bandwidth > b.bandwidth)) {
-            best = Some(v);
-        }
-    }
-    best.or(lowest)
+    pick_variant_for(variants, max_height, hls::decodes())
+}
+
+pub fn pick_variant_for(variants: &[VodVariant], max_height: u32, can: hls::Decodes) -> Option<&VodVariant> {
+    let any = variants.iter().any(|v| can.can(&v.codecs));
+    let pool = || variants.iter().filter(move |v| !any || can.can(&v.codecs));
+    pool()
+        .filter(|v| v.height <= max_height)
+        .max_by_key(|v| hls::rank_key(v.height, &v.codecs, v.bandwidth))
+        .or_else(|| pool().min_by_key(|v| v.bandwidth))
 }
 
 /// The variant of a live-archive (TS) master to play for the quality (the web app's `bestStream`)
@@ -963,6 +964,15 @@ mod tests {
         assert_eq!(pick_variant(&m.variants, 720).unwrap().height, 720);
         assert_eq!(pick_variant(&m.variants, 100).unwrap().height, 360);
         assert!(pick_variant(&[], 1080).is_none());
+        // A device that decodes HEVC takes it over H.264 at the same height; one that does not keeps H.264
+        let mut mixed = m.variants.clone();
+        let mut hevc = mixed.last().unwrap().clone();
+        hevc.url = "https://x/hevc.m3u8".into();
+        hevc.codecs = "hvc1.2.4.L123.B0,mp4a.40.2".into();
+        hevc.bandwidth = 3_000_000;
+        mixed.push(hevc);
+        assert_eq!(pick_variant_for(&mixed, 1080, hls::Decodes::ALL).unwrap().url, "https://x/hevc.m3u8");
+        assert_eq!(pick_variant_for(&mixed, 1080, hls::Decodes::H264_ONLY).unwrap().codecs, "avc1.640029,mp4a.40.2");
         assert_eq!(ts_variant(MASTER, base, 540).unwrap().url, "https://h.net/a/v500.m3u8");
     }
 

@@ -18,13 +18,15 @@ pub struct IFrameStream {
 }
 
 /// The I-frame stream for a preview `min_width` wide: the smallest at least that wide, else the widest there is
-/// (DR's smallest is 640x360, ~15 KB a keyframe). None: the master has none.
+/// (DR's smallest is 640x360, ~15 KB a keyframe). Only H.264 ones (or ones that name no codec): the preview decodes
+/// with OpenH264, whatever the player decodes. None: the master has none.
 pub fn pick_stream(master: &str, base: &str, min_width: u32) -> Option<IFrameStream> {
     let Ok(Playlist::MasterPlaylist(m)) = hls::parse(master) else { return None };
     let mut all: Vec<IFrameStream> = m
         .variants
         .iter()
         .filter(|v| v.is_i_frame && !v.uri.is_empty())
+        .filter(|v| hls::Decodes::H264_ONLY.can(v.codecs.as_deref().unwrap_or("")))
         .map(|v| IFrameStream {
             url: resolve(&v.uri, base),
             width: v.resolution.map_or(0, |r| r.width as u32),
@@ -154,6 +156,13 @@ mod tests {
         assert_eq!(pick_stream("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nv.m3u8\n", &base, 320), None);
         assert_eq!(pick_stream(CLEAR, &base, 320), None);
         assert_eq!(pick_stream("nonsense", &base, 320), None);
+        // HEVC/AV1 I-frame playlists are skipped: the preview decodes H.264 only
+        let mixed = "#EXTM3U\n\
+#EXT-X-I-FRAME-STREAM-INF:BANDWIDTH=20000,CODECS=\"hvc1.2.4.L93.B0\",RESOLUTION=640x360,URI=\"hevc_i.m3u8\"\n\
+#EXT-X-I-FRAME-STREAM-INF:BANDWIDTH=18000,CODECS=\"av01.0.04M.08\",RESOLUTION=640x360,URI=\"av1_i.m3u8\"\n\
+#EXT-X-I-FRAME-STREAM-INF:BANDWIDTH=31646,CODECS=\"avc1.42C01E\",RESOLUTION=640x360,URI=\"avc_i.m3u8\"\n";
+        assert!(pick_stream(mixed, &base, 320).unwrap().url.ends_with("/avc_i.m3u8"));
+        assert_eq!(pick_stream(&mixed.replace("avc1.42C01E", "hvc1.1"), &base, 320), None);
     }
 
     #[test]

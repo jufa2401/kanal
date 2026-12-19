@@ -179,6 +179,8 @@ pub struct GstPlayer {
     /// PulseAudio/PipeWire stream's mute, which the sound server remembers per app (module-stream-restore), so a
     /// muted preview would otherwise start every later stream of Kanal muted
     muted: bool,
+    /// A flushing seek runs (until ASYNC_DONE): the pipeline passes through PAUSED, which is not the user's pause
+    seeking: bool,
 }
 
 impl GstPlayer {
@@ -186,6 +188,19 @@ impl GstPlayer {
         gst::init().map_err(|e| format!("GStreamer: {e}"))?;
         // Which hardware decoders this machine has, for the Videoafkodning row
         decoder::set_available(HW_DECODERS.iter().filter(|n| gst::ElementFactory::find(n).is_some()).map(|n| n.to_string()).collect());
+        // Which of HEVC and AV1 a decoder here takes (hardware or software), for a variant Kanal pins itself
+        // (`hls::pick`; from a master hlsdemux2 picks its own)
+        let decoders = gst::ElementFactory::factories_with_type(
+            gst::ElementFactoryType::DECODER | gst::ElementFactoryType::MEDIA_VIDEO,
+            gst::Rank::MARGINAL,
+        );
+        let takes = |media: &str| {
+            let caps = gst::Caps::builder(media).build();
+            decoders.iter().filter(|f| f.can_sink_any_caps(&caps)).map(|f| f.name().to_string()).collect::<Vec<_>>()
+        };
+        let (hevc, av1) = (takes("video/x-h265"), takes("video/x-av1"));
+        kanal_core::hls::set_decodes(kanal_core::hls::Decodes { hevc: !hevc.is_empty(), av1: !av1.is_empty() });
+        eprintln!("kanal: decoders: HEVC [{}], AV1 [{}]", hevc.join(" "), av1.join(" "));
         let wh = HasWindowHandle::window_handle(window).map_err(|e| e.to_string())?;
         let RawWindowHandle::Wayland(w) = wh.as_raw() else { return Err("not a Wayland window".into()) };
         let dh = HasDisplayHandle::display_handle(window).map_err(|e| e.to_string())?;
@@ -210,6 +225,7 @@ impl GstPlayer {
             buffering_paused: false,
             is_live: false,
             muted: false,
+            seeking: false,
         })
     }
 
@@ -250,6 +266,16 @@ impl GstPlayer {
         let (x, y, w, h) = surface_rect(self.rect.unwrap_or(self.window_rect));
         let _ = overlay.set_render_rectangle(x, y, w, h);
         playbin.set_property("video-sink", &sink);
+        // hlsdemux2 retries a failed download at once, 3 times (retry-backoff-factor 0): a CDN hiccup of a second or
+        // two fails the stream, and a live channel reloads. Backing off 0.5, 1, 2, 4, 4 s rides out ~11 s, which a live
+        // window of DR's (3 × 6 s) still covers
+        if let Some(bin) = playbin.downcast_ref::<gst::Bin>() {
+            bin.connect_deep_element_added(|_, _, e| {
+                if e.factory().is_some_and(|f| f.name() == "hlsdemux2") {
+                    tune_hlsdemux(e);
+                }
+            });
+        }
         if let Ok(a) = std::env::var("KANAL_AUDIO_SINK") {
             // e.g. "fakesink sync=true" for a headless test without an audio server
             let audio = gst::parse::bin_from_description(&a, true).map_err(|e| format!("audio sink {a}: {e}"))?;
@@ -279,6 +305,7 @@ impl Player for GstPlayer {
         self.is_live = started == gst::StateChangeSuccess::NoPreroll;
         self.target_playing = true;
         self.buffering_paused = false;
+        self.seeking = false;
         self.pipeline = Some(pipeline);
         self.sink = Some(sink);
         self.tracker = StateTracker::default();
@@ -313,6 +340,7 @@ impl Player for GstPlayer {
                 Seek::Exact => gst::SeekFlags::FLUSH | gst::SeekFlags::ACCURATE,
             };
             let sought = p.seek_simple(flags, gst::ClockTime::from_nseconds((to.max(0.0) * 1e9) as u64)).is_ok();
+            self.seeking = sought;
             // A seek back from the end plays on without a state change on the bus (the pipeline stayed Playing): not
             // the end any more (a preview clip loops this way)
             if sought && self.state == PlayState::Ended {
@@ -366,14 +394,19 @@ impl Player for GstPlayer {
                         }
                     }
                 }
+                MessageView::AsyncDone(_) if msg.src() == Some(pipeline.upcast_ref::<gst::Object>()) => self.seeking = false,
                 MessageView::StateChanged(s) if msg.src() == Some(pipeline.upcast_ref::<gst::Object>()) => match s.current() {
                     gst::State::Playing => {
                         self.state = PlayState::Playing;
                         // The stream exists now: this overrides the mute the sound server restored for it
                         pipeline.set_property("mute", self.muted);
                     }
-                    // Paused for buffering is buffering, not the user's pause
-                    gst::State::Paused if self.state == PlayState::Playing && !self.buffering_paused => self.state = PlayState::Paused,
+                    // Paused for buffering or on the way through a seek is not the user's pause
+                    gst::State::Paused
+                        if self.state == PlayState::Playing && !self.buffering_paused && !(self.seeking && self.target_playing) =>
+                    {
+                        self.state = PlayState::Paused
+                    }
                     _ => {}
                 },
                 _ => {}
@@ -460,6 +493,7 @@ impl Player for GstPlayer {
         self.sink = None;
         self.target_playing = false;
         self.buffering_paused = false;
+        self.seeking = false;
     }
 }
 
@@ -467,6 +501,25 @@ impl Drop for GstPlayer {
     fn drop(&mut self) {
         self.stop();
     }
+}
+
+/// Download retries with a backoff (see `make_pipeline`); a property an older hlsdemux2 lacks is left alone
+fn tune_hlsdemux(e: &gst::Element) {
+    if e.find_property("max-retries").is_some() {
+        e.set_property("max-retries", 5i32);
+    }
+    if e.find_property("retry-backoff-factor").is_some() {
+        e.set_property("retry-backoff-factor", 0.5f64);
+    }
+    if e.find_property("retry-backoff-max").is_some() {
+        e.set_property("retry-backoff-max", 4.0f64);
+    }
+    eprintln!(
+        "kanal: hlsdemux2: max-retries {}, backoff {} s up to {} s",
+        e.property_value("max-retries").get::<i32>().unwrap_or(-2),
+        e.find_property("retry-backoff-factor").map_or(-1.0, |_| e.property::<f64>("retry-backoff-factor")),
+        e.find_property("retry-backoff-max").map_or(-1.0, |_| e.property::<f64>("retry-backoff-max")),
+    );
 }
 
 /// Makes the decoder hand waylandsink tightly packed frames (the caps' default strides and plane offsets).

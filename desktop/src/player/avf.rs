@@ -76,6 +76,12 @@ impl PipDelegate {
     }
 }
 
+#[link(name = "VideoToolbox", kind = "framework")]
+unsafe extern "C" {
+    /// `Boolean VTIsHardwareDecodeSupported(CMVideoCodecType)` (a FourCharCode)
+    fn VTIsHardwareDecodeSupported(codec_type: u32) -> u8;
+}
+
 /// The app unhidden and active, the view's window out of the Dock and in front
 fn show_window(view: &NSView) {
     let Some(mtm) = MainThreadMarker::new() else { return };
@@ -130,6 +136,12 @@ fn seek_player(p: &AVPlayer, to: f64, how: Seek) {
 impl AvPlayer {
     pub fn new(window: &gpui_kit::Window) -> Result<Self, String> {
         let mtm = MainThreadMarker::new().ok_or("not on the main thread")?;
+        // What AVPlayer decodes besides H.264, for a variant Kanal pins itself (`hls::pick`; from a master AVPlayer picks
+        // its own): HEVC on every Mac this app runs on (Apple silicon), AV1 where VideoToolbox decodes it in hardware
+        // (M3 and later; AVFoundation has no software AV1)
+        let av1 = unsafe { VTIsHardwareDecodeSupported(u32::from_be_bytes(*b"av01")) } != 0;
+        kanal_core::hls::set_decodes(kanal_core::hls::Decodes { hevc: true, av1 });
+        eprintln!("kanal: decodes H.264, HEVC{}", if av1 { ", AV1" } else { " (no AV1 in hardware)" });
         let handle = HasWindowHandle::window_handle(window).map_err(|e| e.to_string())?;
         let RawWindowHandle::AppKit(h) = handle.as_raw() else { return Err("not an AppKit window".into()) };
         // SAFETY: GPUI's AppKit handle is its live NSView (GPUIView) for the window's lifetime

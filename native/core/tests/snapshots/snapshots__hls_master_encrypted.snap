@@ -10,6 +10,7 @@ expression: "(&v, hls::pick(&v, 720))"
             width: 640,
             height: 360,
             frame_rate: 25.0,
+            codecs: "avc1.42C01E,mp4a.40.2",
         },
         Variant {
             url: "https://cdn-20.example.invalid/dk/encrypted/none/b2/0000000000000000000000b2/00000000002/stream_fmp4/Testfilm_TEST-0002_FullHD_16x9_VideoMain_video_1100.m3u8?aka_me_session_id=TOKEN&aka_media_format_type=hls",
@@ -17,6 +18,7 @@ expression: "(&v, hls::pick(&v, 720))"
             width: 852,
             height: 480,
             frame_rate: 25.0,
+            codecs: "avc1.64001F,mp4a.40.2",
         },
         Variant {
             url: "https://cdn-20.example.invalid/dk/encrypted/none/b2/0000000000000000000000b2/00000000002/stream_fmp4/Testfilm_TEST-0002_FullHD_16x9_VideoMain_video_2000.m3u8?aka_me_session_id=TOKEN&aka_media_format_type=hls",
@@ -24,6 +26,7 @@ expression: "(&v, hls::pick(&v, 720))"
             width: 960,
             height: 540,
             frame_rate: 25.0,
+            codecs: "avc1.640028,mp4a.40.2",
         },
         Variant {
             url: "https://cdn-20.example.invalid/dk/encrypted/none/b2/0000000000000000000000b2/00000000002/stream_fmp4/Testfilm_TEST-0002_FullHD_16x9_VideoMain_video_3500.m3u8?aka_me_session_id=TOKEN&aka_media_format_type=hls",
@@ -31,6 +34,7 @@ expression: "(&v, hls::pick(&v, 720))"
             width: 1280,
             height: 720,
             frame_rate: 25.0,
+            codecs: "avc1.640029,mp4a.40.2",
         },
         Variant {
             url: "https://cdn-20.example.invalid/dk/encrypted/none/b2/0000000000000000000000b2/00000000002/stream_fmp4/Testfilm_TEST-0002_FullHD_16x9_VideoMain_video_5500.m3u8?aka_me_session_id=TOKEN&aka_media_format_type=hls",
@@ -38,6 +42,7 @@ expression: "(&v, hls::pick(&v, 720))"
             width: 1920,
             height: 1080,
             frame_rate: 25.0,
+            codecs: "avc1.640029,mp4a.40.2",
         },
     ],
     Some(
@@ -47,6 +52,7 @@ expression: "(&v, hls::pick(&v, 720))"
             width: 1280,
             height: 720,
             frame_rate: 25.0,
+            codecs: "avc1.640029,mp4a.40.2",
         },
     ),
 )

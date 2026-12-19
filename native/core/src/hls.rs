@@ -1,8 +1,94 @@
 //! HLS playlists, on `m3u8-rs`: parsing (a master's variants, a media playlist's keys and segments) and the
 //! relative-URL resolution (`url`). DR's live channels are HLS v3 MPEG-TS; its on-demand streams are fMP4.
 
+use std::sync::atomic::{AtomicU8, Ordering};
+
 use m3u8_rs::Playlist;
 use url::Url;
+
+/// A variant's video codec, from its CODECS attribute (RFC 6381 names). DR serves H.264 (`avc1`) only today; HEVC and
+/// AV1 are taken when a master offers them and this device decodes them (`Decodes`)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Codec {
+    H264,
+    Hevc,
+    Av1,
+    /// Another video codec (VP9, MPEG-4 part 2, …): not played
+    Other,
+}
+
+impl Codec {
+    /// The video codec a CODECS list names; None when it names none (no CODECS, or audio and text only)
+    pub fn of(codecs: &str) -> Option<Codec> {
+        codecs.split(',').find_map(|c| {
+            let fourcc = c.trim().split('.').next().unwrap_or("").to_ascii_lowercase();
+            match fourcc.as_str() {
+                "avc1" | "avc3" => Some(Codec::H264),
+                // Dolby Vision's dvh1/dvhe are HEVC with its metadata (the base layer plays as HEVC)
+                "hvc1" | "hev1" | "dvh1" | "dvhe" => Some(Codec::Hevc),
+                "av01" | "dav1" => Some(Codec::Av1),
+                "vp09" | "vp08" | "mp4v" | "dva1" | "dvav" => Some(Codec::Other),
+                _ => None,
+            }
+        })
+    }
+
+    /// Picture per bit: at the same height the more efficient codec needs less bandwidth (fewer stalls)
+    fn efficiency(self) -> u8 {
+        match self {
+            Codec::Av1 => 3,
+            Codec::Hevc => 2,
+            Codec::H264 | Codec::Other => 1,
+        }
+    }
+}
+
+/// The video codecs this device decodes besides H.264 (which every player of Kanal decodes)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Decodes {
+    pub hevc: bool,
+    pub av1: bool,
+}
+
+impl Decodes {
+    pub const H264_ONLY: Decodes = Decodes { hevc: false, av1: false };
+    pub const ALL: Decodes = Decodes { hevc: true, av1: true };
+
+    /// Whether a variant with this CODECS plays here. A list that names no video codec counts as H.264
+    pub fn can(self, codecs: &str) -> bool {
+        match Codec::of(codecs) {
+            None | Some(Codec::H264) => true,
+            Some(Codec::Hevc) => self.hevc,
+            Some(Codec::Av1) => self.av1,
+            Some(Codec::Other) => false,
+        }
+    }
+
+    fn bits(self) -> u8 {
+        u8::from(self.hevc) | u8::from(self.av1) << 1
+    }
+
+    fn from_bits(b: u8) -> Decodes {
+        Decodes { hevc: b & 1 != 0, av1: b & 2 != 0 }
+    }
+}
+
+/// What this device decodes (`set_decodes` at start; H.264 only until then)
+static DECODES: AtomicU8 = AtomicU8::new(0);
+
+/// Says once at start which codecs the app's player decodes (the TV's media server, the desktop's decoders)
+pub fn set_decodes(d: Decodes) {
+    DECODES.store(d.bits(), Ordering::Relaxed);
+}
+
+pub fn decodes() -> Decodes {
+    Decodes::from_bits(DECODES.load(Ordering::Relaxed))
+}
+
+/// How a variant ranks among those of one height: the more efficient codec, then the most bandwidth
+pub fn rank_key(height: u32, codecs: &str, bandwidth: u64) -> (u32, u8, u64) {
+    (height, Codec::of(codecs).map_or(1, Codec::efficiency), bandwidth)
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Variant {
@@ -11,6 +97,8 @@ pub struct Variant {
     pub width: u32,
     pub height: u32,
     pub frame_rate: f32,
+    /// The CODECS attribute ('' = not said)
+    pub codecs: String,
 }
 
 /// A playlist, master or media. `m3u8-rs` insists on `#EXTM3U` as the first line; the players of DR's streams do
@@ -72,17 +160,24 @@ pub fn parse_master(text: &str, base: &str) -> Vec<Variant> {
             width: v.resolution.map_or(0, |r| r.width as u32),
             height: v.resolution.map_or(0, |r| r.height as u32),
             frame_rate: v.frame_rate.unwrap_or(0.0) as f32,
+            codecs: v.codecs.clone().unwrap_or_default(),
         })
         .collect()
 }
 
-/// The best variant up to max_height (most bandwidth among the highest), else the lowest
+/// The best variant up to max_height that this device decodes (`decodes`): the highest, of those the most efficient
+/// codec, of those the most bandwidth; else the lowest. When it decodes none of them, all count (the player says no)
 pub fn pick(variants: &[Variant], max_height: u32) -> Option<&Variant> {
-    variants
-        .iter()
+    pick_for(variants, max_height, decodes())
+}
+
+pub fn pick_for(variants: &[Variant], max_height: u32, can: Decodes) -> Option<&Variant> {
+    let any = variants.iter().any(|v| can.can(&v.codecs));
+    let pool = || variants.iter().filter(move |v| !any || can.can(&v.codecs));
+    pool()
         .filter(|v| v.height <= max_height)
-        .max_by(|a, b| (a.height, a.bandwidth).cmp(&(b.height, b.bandwidth)))
-        .or_else(|| variants.iter().min_by_key(|v| v.bandwidth))
+        .max_by_key(|v| rank_key(v.height, &v.codecs, v.bandwidth))
+        .or_else(|| pool().min_by_key(|v| v.bandwidth))
 }
 
 #[cfg(test)]
@@ -103,6 +198,55 @@ mod tests {
         assert_eq!(pick(&v, 1080).unwrap().height, 1080);
         assert_eq!(pick(&v, 720).unwrap().bandwidth, 6050368);
         assert_eq!(pick(&v, 100).unwrap().height, 360);
+    }
+
+    const MIXED: &str = "#EXTM3U\n\
+#EXT-X-STREAM-INF:BANDWIDTH=8604736,CODECS=\"avc1.64002a,mp4a.40.2\",RESOLUTION=1920x1080\nh264.m3u8\n\
+#EXT-X-STREAM-INF:BANDWIDTH=5200000,CODECS=\"hvc1.2.4.L123.B0,mp4a.40.2\",RESOLUTION=1920x1080\nhevc.m3u8\n\
+#EXT-X-STREAM-INF:BANDWIDTH=4100000,CODECS=\"av01.0.08M.08,mp4a.40.2\",RESOLUTION=1920x1080\nav1.m3u8\n\
+#EXT-X-STREAM-INF:BANDWIDTH=9000000,CODECS=\"hvc1.2.4.L150.B0,mp4a.40.2\",RESOLUTION=3840x2160\nuhd.m3u8\n";
+
+    #[test]
+    fn codecs_are_told_apart_by_their_video_entry() {
+        assert_eq!(Codec::of("avc1.640029,mp4a.40.2"), Some(Codec::H264));
+        assert_eq!(Codec::of("mp4a.40.2, hev1.1.6.L93.B0"), Some(Codec::Hevc));
+        assert_eq!(Codec::of("dvh1.05.06,ec-3"), Some(Codec::Hevc));
+        assert_eq!(Codec::of("AV01.0.08M.08"), Some(Codec::Av1));
+        assert_eq!(Codec::of("vp09.00.10.08"), Some(Codec::Other));
+        assert_eq!(Codec::of("mp4a.40.2"), None);
+        assert_eq!(Codec::of(""), None);
+        assert!(Decodes::H264_ONLY.can("") && Decodes::H264_ONLY.can("mp4a.40.2") && !Decodes::H264_ONLY.can("hvc1.1"));
+        assert!(Decodes::ALL.can("av01.0.08M.08") && !Decodes::ALL.can("vp09.00.10.08"));
+    }
+
+    #[test]
+    fn the_most_efficient_codec_it_decodes_wins_at_a_height() {
+        let v = parse_master(MIXED, "https://x.net/m.m3u8");
+        assert_eq!(v[1].codecs, "hvc1.2.4.L123.B0,mp4a.40.2");
+        let url = |d, h| pick_for(&v, h, d).unwrap().url.rsplit('/').next().unwrap().to_string();
+        assert_eq!(url(Decodes::ALL, 1080), "av1.m3u8");
+        assert_eq!(url(Decodes { hevc: true, av1: false }, 1080), "hevc.m3u8");
+        assert_eq!(url(Decodes::H264_ONLY, 1080), "h264.m3u8");
+        assert_eq!(url(Decodes::ALL, 2160), "uhd.m3u8");
+        // UHD is HEVC only: an H.264 device stays at 1080p, also when it wishes for more
+        assert_eq!(url(Decodes::H264_ONLY, 2160), "h264.m3u8");
+        // Below every height: the lowest it decodes
+        assert_eq!(url(Decodes::H264_ONLY, 100), "h264.m3u8");
+        assert_eq!(url(Decodes::ALL, 100), "av1.m3u8");
+    }
+
+    #[test]
+    fn a_master_it_decodes_nothing_of_still_gives_a_variant() {
+        let v = parse_master("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1,CODECS=\"vp09.00.10.08\",RESOLUTION=640x360\nvp9.m3u8\n", "https://x.net/m.m3u8");
+        assert!(pick_for(&v, 1080, Decodes::ALL).is_some());
+    }
+
+    #[test]
+    fn decodes_is_h264_until_the_app_says_more() {
+        // `set_decodes` is process-wide, so the tests here pass a Decodes; this checks how it is stored
+        assert_eq!(Decodes::from_bits(Decodes::ALL.bits()), Decodes::ALL);
+        assert_eq!(Decodes::from_bits(Decodes { hevc: true, av1: false }.bits()), Decodes { hevc: true, av1: false });
+        assert_eq!(Decodes::from_bits(0), Decodes::H264_ONLY);
     }
 
     #[test]

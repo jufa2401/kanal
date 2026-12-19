@@ -69,6 +69,9 @@ fn main() {
     log(&format!("start {} APPID={:?}", env!("CARGO_PKG_VERSION"), std::env::var("APPID").ok()));
     // Which scrub preview decoder this build has (package.ts reads its tag in the binary)
     log(kanal_core::h264::banner());
+    // The media server decodes HEVC and AV1 in hardware (LG's 2020 TVs, webOS 5, the app's target: the CX plays both up
+    // to 4K): a master that offers them is played in them (`hls::pick`); DR serves H.264 only today
+    kanal_core::hls::set_decodes(kanal_core::hls::Decodes::ALL);
     if let Err(e) = app::run() {
         log(&format!("error: {e}"));
         std::process::exit(1);

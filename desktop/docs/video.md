@@ -330,3 +330,22 @@ HLS stream is not one). The full-screen live player watches the picture with cor
 does: frozen 4 s, buffering 12 s, no picture 20 s or the stream "ended" = loaded again at the live edge, again within a
 minute = the next stream (core's `Ladder`), and after the last stream it tries again by itself (5 s, 15 s, 30 s, then
 every minute; Enter tries at once). DR's live playlists hold only 18 s (three 6 s segments).
+
+hlsdemux2 retries a failed download 3 times with no pause by default (`retry-backoff-factor` 0), so a CDN hiccup of a
+second or two failed the stream. `make_pipeline` sets every hlsdemux2 to 5 retries backing off 0.5, 1, 2, 4, 4 s (about
+11 s, inside the 18 s window) and logs `hlsdemux2: max-retries …`. A flushing seek takes the pipeline through PAUSED; that
+is not shown as the user's pause (nor does it let the display sleep for a moment) until ASYNC_DONE.
+
+### Codecs: H.264, HEVC, AV1
+
+DR serves H.264 (`avc1`) only today, but each app says at start which of HEVC and AV1 its player decodes
+(`kanal_core::hls::set_decodes`): the TV all three (LG's 2020 media server), macOS HEVC always and AV1 where VideoToolbox
+decodes it in hardware (M3 on), Linux what a decoder in the GStreamer registry takes (`video/x-h265`, `video/x-av1`;
+logged as `decoders: HEVC […], AV1 […]`). Where Kanal pins a variant itself (`hls::pick`, `playback::pick_variant`:
+the TV, live-archive TS on the desktop) it takes only ones the device decodes, and at the same height the more efficient
+codec (AV1, HEVC, H.264) before more bandwidth. From a master, AVPlayer and hlsdemux2 pick their own. The scrub preview
+stays on H.264 I-frame playlists (OpenH264). Tested on Linux with Apple's HEVC example stream (`nvh265dec`).
+
+Sound: playbin3's `mute` is the PulseAudio/PipeWire stream's mute, which the sound server remembers per app
+(module-stream-restore), so one muted preview clip left every later stream of Kanal muted. Each load starts with sound and
+the wanted mute is set again whenever the pipeline reaches PLAYING.

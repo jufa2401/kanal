@@ -133,9 +133,12 @@ impl GstPlayer {
         eprintln!("kanal: decoders: HEVC [{}], AV1 [{}]", hevc.join(" "), av1.join(" "));
         #[cfg(target_os = "linux")]
         let out: Box<dyn VideoOut> = Box::new(super::wayland_out::WaylandOut::new(window)?);
-        // TODO(win_video): `Box::new(super::win_video::WinVideo::new(window)?)` once it lands, in place of NoPicture
+        // The picture between GPUI's surfaces (win_video.rs); without DirectComposition or D3D11, sound only
         #[cfg(target_os = "windows")]
-        let out: Box<dyn VideoOut> = Box::new(NoPicture::new(window));
+        let out: Box<dyn VideoOut> = match super::win_video::WinVideo::new(window) {
+            Ok(v) => Box::new(v),
+            Err(e) => Box::new(NoPicture::new(&e)),
+        };
         Ok(GstPlayer {
             out,
             pipeline: None,
@@ -414,15 +417,15 @@ fn tune_hlsdemux(e: &gst::Element) {
     );
 }
 
-/// Windows, until `win_video.rs` lands: no picture. A `fakesink` that keeps the clock (sync), so sound plays and the
-/// states, buffering and position behave as with a real video sink. TODO(win_video): goes once `WinVideo` is in.
+/// Windows, when `WinVideo` cannot start (GPUI without DirectComposition, no D3D11 device): no picture. A `fakesink`
+/// that keeps the clock (sync), so sound plays and the states, buffering and position behave as with a real video sink.
 #[cfg(target_os = "windows")]
 struct NoPicture;
 
 #[cfg(target_os = "windows")]
 impl NoPicture {
-    fn new(_window: &gpui_kit::Window) -> Self {
-        eprintln!("kanal: no video output on Windows yet: sound only (fakesink)");
+    fn new(why: &str) -> Self {
+        eprintln!("kanal: no video output ({why}): sound only (fakesink)");
         NoPicture
     }
 }

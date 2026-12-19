@@ -12,7 +12,10 @@ mod avf;
 mod gst;
 #[cfg(target_os = "linux")]
 mod wayland_out;
-// TODO(win_video): `#[cfg(target_os = "windows")] mod win_video;` once it lands (gst.rs constructs `WinVideo`)
+/// The Windows video output (a DirectComposition visual between GPUI's surfaces, fed by d3d11videosink; docs/video.md
+/// "Windows"); `pub` for app.rs's `win_video::on_ui_surface`
+#[cfg(target_os = "windows")]
+pub mod win_video;
 
 use gpui_kit::Window;
 

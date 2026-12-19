@@ -203,6 +203,8 @@ pub struct Ui<'a, 'b> {
     pub art: bool,
     /// The tile a preview clip plays in (the page's hero row), set by the screen around the row it is in
     pub hole: Option<Hole>,
+    /// The window is in the OS's full screen (the players' full-screen button shows the way out)
+    pub fullscreen: bool,
 }
 
 /// A tile with a preview clip under it: its picture is drawn at `alpha` over the video, it paints no background of
@@ -233,6 +235,23 @@ pub fn clip_spot(spot: Spot) -> impl IntoElement {
 
 impl Ui<'_, '_> {
     /// A clickable, hoverable thing at (row, col) of the screen's focus model: hover focuses it, a click opens it
+    /// The players' full-screen button (beside "‹ Tilbage"): into the OS's full screen and out again. Its click is
+    /// the screen's (row, col), which answers `Action::ToggleFullScreen`
+    pub fn full_screen_button(&mut self, id: impl Into<SharedString>, row: usize, col: usize) -> Stateful<Div> {
+        let icon = if self.fullscreen { "icons/minimize.svg" } else { "icons/maximize.svg" };
+        self.hit(id, row, col)
+            .occlude()
+            .w(px(36.0))
+            .h(px(36.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(18.0))
+            .bg(crate::theme::black(0.5))
+            .hover(|d| d.bg(crate::theme::white(0.25)))
+            .child(svg().path(icon).size(px(18.0)).text_color(crate::theme::white(1.0)))
+    }
+
     pub fn hit(&mut self, id: impl Into<SharedString>, row: usize, col: usize) -> Stateful<Div> {
         let id: SharedString = id.into();
         div()

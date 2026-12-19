@@ -313,6 +313,10 @@ impl KanalApp {
             }
             Action::Push(s) => self.push(s),
             Action::Back => self.back(window, cx),
+            Action::ToggleFullScreen => {
+                window.toggle_fullscreen();
+                Vec::new()
+            }
             Action::PlayVod { item, playlist, from } => {
                 if session::logged_in() || self.opts.no_login_gate {
                     self.push(Box::new(VodScreen::new(item, playlist, from)))
@@ -765,6 +769,11 @@ impl KanalApp {
             window.toggle_fullscreen();
             return;
         }
+        // Esc in a player leaves the OS's full screen first (as other video players do); a second Esc goes back
+        if full && name == "escape" && window.is_fullscreen() {
+            window.toggle_fullscreen();
+            return;
+        }
         if full && name == "p" {
             self.toggle_pip(cx);
             return;
@@ -1067,7 +1076,7 @@ impl Render for KanalApp {
                 Some(s) => Some(s),
                 None => self.roots[self.section.index()].as_mut(),
             };
-            let mut ui = Ui { cx: &mut *cx, images: &mut self.images, vw, focused: !self.menu_focused, now_ms: danish_time::now_ms(), live: &self.live, video_state, art: true, hole: None };
+            let mut ui = Ui { cx: &mut *cx, images: &mut self.images, vw, focused: !self.menu_focused, now_ms: danish_time::now_ms(), live: &self.live, video_state, art: true, hole: None, fullscreen: window.is_fullscreen() };
             match top {
                 Some(s) => s.render(&mut ui),
                 None => div().into_any_element(),

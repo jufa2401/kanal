@@ -48,6 +48,8 @@ pub enum Action {
     Mark { items: Vec<Item>, mark: Mark, title: Option<String> },
     Push(Box<dyn Screen>),
     Back,
+    /// The window into the OS's full screen or out of it (a player's button, a double click on its picture)
+    ToggleFullScreen,
     /// An on-demand title (logged out: the login first, as `playItem`). `playlist`: its season's episodes.
     PlayVod { item: Item, playlist: Vec<Item>, from: Option<f64> },
     /// A live channel full screen (index in the channel list)

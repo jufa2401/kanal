@@ -742,9 +742,11 @@ impl Screen for LivePlayerScreen {
         }
     }
 
-    fn click(&mut self, row: usize, _col: usize, _double: bool, env: &mut Env) {
+    fn click(&mut self, row: usize, _col: usize, double: bool, env: &mut Env) {
         if row == 1 {
             env.act(Action::Back);
+        } else if row == 2 || double {
+            env.act(Action::ToggleFullScreen);
         } else {
             self.info_until = env.mono_ms + INFO_MS;
         }
@@ -822,7 +824,8 @@ impl Screen for LivePlayerScreen {
                 _ => "",
             };
             let back = ui.hit("live-back", 1, 0).occlude().px(px(16.0)).h(px(36.0)).flex().items_center().rounded(px(18.0)).bg(theme::black(0.5)).text_size(px(16.0)).hover(|d| d.bg(theme::white(0.25))).child("‹ Tilbage");
-            root = root.child(div().absolute().top(px(34.0)).left(theme::PAD).child(back));
+            let full = ui.full_screen_button("live-fullscreen", 2, 0);
+            root = root.child(div().absolute().top(px(34.0)).left(theme::PAD).right(theme::PAD).flex().justify_between().child(back).child(full));
             root = root.child(
                 div()
                     .absolute()

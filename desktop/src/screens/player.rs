@@ -140,9 +140,9 @@ pub fn keys_line(problem: Option<bool>, counting: bool, suggesting: bool, ended:
     } else if paused {
         if episodes { "Pause  ·  Mellemrum: afspil  ·  op: afsnit  ·  ned: menu" } else { "Pause  ·  Mellemrum: afspil  ·  ned: menu" }
     } else if episodes {
-        "Mellemrum: pause  ·  venstre/højre: spol  ·  op: afsnit  ·  ned: menu"
+        "Mellemrum: pause  ·  venstre/højre: spol  ·  op: afsnit  ·  ned: menu  ·  F: fuld skærm"
     } else {
-        "Mellemrum: pause  ·  venstre/højre: spol  ·  ned: menu"
+        "Mellemrum: pause  ·  venstre/højre: spol  ·  ned: menu  ·  F: fuld skærm"
     }
 }
 
@@ -1302,7 +1302,14 @@ impl Screen for VodScreen {
 
     fn click(&mut self, row: usize, col: usize, double: bool, env: &mut Env) {
         match row {
-            HIT_PICTURE if !double => {
+            // The first click of the two paused or played: the second puts that back and toggles the full screen
+            HIT_PICTURE if double => {
+                if self.menu.is_none() {
+                    self.toggle(env);
+                }
+                env.act(Action::ToggleFullScreen);
+            }
+            HIT_PICTURE => {
                 if self.menu.is_some() {
                     self.menu = None;
                 } else {
@@ -1323,6 +1330,7 @@ impl Screen for VodScreen {
                     self.open_menu(env);
                 }
             }
+            HIT_TOP if col == 3 => env.act(Action::ToggleFullScreen),
             HIT_TOP if col == 2 => {
                 if self.shelf.open {
                     self.shelf.close();
@@ -1491,7 +1499,8 @@ impl Screen for VodScreen {
                     .hover(|d| d.bg(theme::white(0.25)))
                     .child("Afsnit")
             });
-            let right = div().flex().gap(px(10.0)).children(episodes).child(menu);
+            let full = ui.full_screen_button("vod-fullscreen", HIT_TOP, 3);
+            let right = div().flex().gap(px(10.0)).children(episodes).child(menu).child(full);
             root = root.child(div().absolute().top(px(34.0)).left(theme::PAD).right(theme::PAD).flex().justify_between().child(back).child(right));
             // The pointer on the bar (`scrub.rs`): hover previews, press and drag move the card, release seeks once
             let at = move |x: Pixels| (f32::from(x) - theme::PAD_F) / bar_w;
@@ -1644,7 +1653,7 @@ mod tests {
         assert_eq!(keys_line(None, true, false, false, false, true, false), "Enter: afspil nu  ·  Esc: stop");
         assert!(keys_line(None, false, false, false, true, false, false).starts_with("Pause"));
         // An episode: Up raises the shelf; the shelf open: its own keys
-        assert_eq!(keys_line(None, false, false, false, false, true, false), "Mellemrum: pause  ·  venstre/højre: spol  ·  op: afsnit  ·  ned: menu");
+        assert_eq!(keys_line(None, false, false, false, false, true, false), "Mellemrum: pause  ·  venstre/højre: spol  ·  op: afsnit  ·  ned: menu  ·  F: fuld skærm");
         assert_eq!(keys_line(None, false, false, false, true, true, true), "Enter: afspil  ·  venstre/højre: afsnit  ·  ned: luk");
     }
 

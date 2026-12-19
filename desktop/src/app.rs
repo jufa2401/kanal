@@ -46,6 +46,8 @@ use crate::ui::{Images, Ui, Wake};
 /// Hover is ignored this long after a key (rows scrolling under a resting pointer must not steal the focus)
 const HOVER_AFTER_KEY_MS: u64 = 400;
 const TOAST_MS: u64 = 3500;
+/// How long the volume indicator stays after a key or the wheel
+const VOLUME_OSD_MS: u64 = 1200;
 /// A press held this long on a tile is the right-click (the info panel)
 const LONG_PRESS_MS: u64 = 500;
 
@@ -99,6 +101,10 @@ pub struct KanalApp {
     toast: Option<(String, u64)>,
     /// Wheel movement over a player not yet turned into volume steps (px)
     wheel_px: f32,
+    /// The volume indicator (YouTube's: icon and level at the top) shows until then (mono ms)
+    volume_osd: Option<u64>,
+    /// The volume slider is being dragged
+    volume_drag: bool,
     started: Instant,
     last_key_ms: u64,
     last_stats_ms: u64,
@@ -190,6 +196,8 @@ impl KanalApp {
             login_page: None,
             toast: None,
             wheel_px: 0.0,
+            volume_osd: None,
+            volume_drag: false,
             started: Instant::now(),
             last_key_ms: 0,
             last_stats_ms: 0,
@@ -236,7 +244,7 @@ impl KanalApp {
 
     fn tick_ms(&self) -> u64 {
         let mut ms = self.top().map_or(1000, |s| s.tick_ms()).min(1000);
-        if self.toast.is_some() || self.prefetch_seen.is_some() {
+        if self.toast.is_some() || self.volume_osd.is_some() || self.prefetch_seen.is_some() {
             ms = ms.min(250);
         }
         if self.press.is_some() {
@@ -321,7 +329,8 @@ impl KanalApp {
                 Vec::new()
             }
             Action::ToggleMute => {
-                self.change_audio(|a| a.toggle_mute());
+                // The speaker button (or OK on it): its icon shows the change, no indicator
+                self.change_audio(|a| a.toggle_mute(), false);
                 Vec::new()
             }
             Action::PlayVod { item, playlist, from } => {
@@ -503,12 +512,32 @@ impl KanalApp {
     }
 
     /// Changes the user's volume or mute: the player hears it, the store keeps it, a toast shows the level
-    fn change_audio(&mut self, f: impl FnOnce(&mut crate::audio::Audio)) {
+    fn change_audio(&mut self, f: impl FnOnce(&mut crate::audio::Audio), indicator: bool) {
         let mut a = self.video.audio;
         f(&mut a);
         self.video.set_audio(a);
-        a.save(&session::store());
-        self.show_toast(&a.label());
+        // A drag saves once, when it ends
+        if !self.volume_drag {
+            a.save(&session::store());
+        }
+        if indicator {
+            self.volume_osd = Some(self.mono() + VOLUME_OSD_MS);
+        }
+    }
+
+    /// A press or drag on the volume slider: the level under the pointer
+    pub fn volume_drag_to(&mut self, level: f64, cx: &mut Context<Self>) {
+        self.volume_drag = true;
+        self.change_audio(|a| a.set(level), false);
+        cx.notify();
+    }
+
+    /// The button let go after a drag on the slider: the level is kept
+    pub fn volume_drag_end(&mut self, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.volume_drag) {
+            self.video.audio.save(&session::store());
+            cx.notify();
+        }
     }
 
     /// The wheel over a player's picture or speaker button: a notch (or 40 px of a trackpad's scroll) is a step,
@@ -518,7 +547,7 @@ impl KanalApp {
         let steps = (self.wheel_px / 40.0).trunc() as i32;
         if steps != 0 {
             self.wheel_px -= steps as f32 * 40.0;
-            self.change_audio(|a| a.nudge(steps));
+            self.change_audio(|a| a.nudge(steps), true);
             cx.notify();
         }
     }
@@ -639,6 +668,10 @@ impl KanalApp {
             && self.mono() >= *until
         {
             self.toast = None;
+            changed = true;
+        }
+        if self.volume_osd.is_some_and(|until| self.mono() >= until) {
+            self.volume_osd = None;
             changed = true;
         }
         self.startup_actions(&mut actions);
@@ -805,12 +838,12 @@ impl KanalApp {
                 _ => None,
             };
             if let Some(s) = steps {
-                self.change_audio(|a| a.nudge(s));
+                self.change_audio(|a| a.nudge(s), true);
                 cx.notify();
                 return;
             }
             if name == "m" {
-                self.change_audio(|a| a.toggle_mute());
+                self.change_audio(|a| a.toggle_mute(), true);
                 cx.notify();
                 return;
             }
@@ -1122,13 +1155,14 @@ impl Render for KanalApp {
                 Some(s) => Some(s),
                 None => self.roots[self.section.index()].as_mut(),
             };
-            let mut ui = Ui { cx: &mut *cx, images: &mut self.images, vw, focused: !self.menu_focused, now_ms: danish_time::now_ms(), live: &self.live, video_state, art: true, hole: None, fullscreen: window.is_fullscreen(), audio: self.video.audio };
+            let mut ui = Ui { cx: &mut *cx, images: &mut self.images, vw, focused: !self.menu_focused, now_ms: danish_time::now_ms(), live: &self.live, video_state, art: true, hole: None, fullscreen: window.is_fullscreen(), audio: self.video.audio, volume_drag: self.volume_drag };
             match top {
                 Some(s) => s.render(&mut ui),
                 None => div().into_any_element(),
             }
         };
         let toast = self.toast.as_ref().map(|(t, _)| t.clone());
+        let volume = self.volume_osd.map(|_| self.video.audio);
         let panel = self.panel.as_ref().map(|p| p.render(&mut self.images, cx));
         div()
             .id("app")
@@ -1140,7 +1174,10 @@ impl Render for KanalApp {
                 app.drag_move(ev, window);
                 app.mouse_moved(f32::from(ev.position.x), f32::from(ev.position.y), cx)
             }))
-            .on_mouse_up(MouseButton::Left, cx.listener(|app, _, _, _| app.drag_armed = false))
+            .on_mouse_up(MouseButton::Left, cx.listener(|app, _, _, cx| {
+                app.drag_armed = false;
+                app.volume_drag_end(cx);
+            }))
             .text_color(theme::white(1.0))
             .flex()
             .flex_col()
@@ -1151,6 +1188,24 @@ impl Render for KanalApp {
                 d.child(
                     div().absolute().bottom(px(48.0)).left_0().right_0().flex().justify_center().child(
                         div().max_w(px(760.0)).px(px(24.0)).py(px(14.0)).rounded(px(16.0)).bg(theme::panel()).text_size(px(18.0)).child(t),
+                    ),
+                )
+            })
+            // The volume indicator, as YouTube's: the speaker and the level at the top, over the picture
+            .when_some(volume, |d, a| {
+                d.child(
+                    div().absolute().top(px(72.0)).left_0().right_0().flex().justify_center().child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(10.0))
+                            .px(px(18.0))
+                            .py(px(10.0))
+                            .rounded(px(10.0))
+                            .bg(theme::black(0.6))
+                            .text_size(px(20.0))
+                            .child(svg().path(a.icon()).size(px(22.0)).text_color(theme::white(1.0)))
+                            .child(a.label()),
                     ),
                 )
             })

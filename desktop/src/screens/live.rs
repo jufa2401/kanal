@@ -828,7 +828,7 @@ impl Screen for LivePlayerScreen {
             };
             let back = ui.hit("live-back", 1, 0).occlude().px(px(16.0)).h(px(36.0)).flex().items_center().rounded(px(18.0)).bg(theme::black(0.5)).text_size(px(16.0)).hover(|d| d.bg(theme::white(0.25))).child("‹ Tilbage");
             let full = ui.full_screen_button("live-fullscreen", 2, 0);
-            let sound = ui.volume_button("live-volume", 3, 0);
+            let sound = ui.volume_control("live-volume", 3, 0);
             let right = div().flex().gap(px(10.0)).child(sound).child(full);
             root = root.child(div().absolute().top(px(34.0)).left(theme::PAD).right(theme::PAD).flex().justify_between().child(back).child(right));
             root = root.child(

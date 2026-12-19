@@ -1502,7 +1502,7 @@ impl Screen for VodScreen {
                     .child("Afsnit")
             });
             let full = ui.full_screen_button("vod-fullscreen", HIT_TOP, 3);
-            let sound = ui.volume_button("vod-volume", HIT_TOP, 4);
+            let sound = ui.volume_control("vod-volume", HIT_TOP, 4);
             let right = div().flex().gap(px(10.0)).children(episodes).child(menu).child(sound).child(full);
             root = root.child(div().absolute().top(px(34.0)).left(theme::PAD).right(theme::PAD).flex().justify_between().child(back).child(right));
             // The pointer on the bar (`scrub.rs`): hover previews, press and drag move the card, release seeks once

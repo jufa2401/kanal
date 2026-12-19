@@ -66,9 +66,15 @@ impl Audio {
         }
     }
 
-    /// What the toast says
+    /// What the volume indicator says beside its icon
     pub fn label(self) -> String {
-        if self.silent() { "Lyd fra".to_string() } else { format!("Lyd {} %", (self.level * 100.0).round()) }
+        if self.silent() { "Lyd fra".to_string() } else { format!("{} %", (self.level * 100.0).round()) }
+    }
+
+    /// The slider's level (0.0-1.0, not on the steps): a level unmutes, nothing mutes
+    pub fn set(&mut self, level: f64) {
+        self.level = if level.is_finite() { level.clamp(0.0, 1.0) } else { self.level };
+        self.muted = self.level <= 0.0;
     }
 
     /// The speaker button's icon
@@ -100,7 +106,7 @@ mod tests {
         assert_eq!(a.label(), "Lyd fra");
         a.nudge(2);
         assert!((a.level - 0.1).abs() < 1e-9);
-        assert_eq!(a.label(), "Lyd 10 %");
+        assert_eq!(a.label(), "10 %");
     }
 
     #[test]
@@ -136,5 +142,16 @@ mod tests {
         store.save(keys::VOLUME, &7.0);
         assert_eq!(Audio::load(&store).level, 1.0);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_slider_sets_any_level_and_mutes_at_nothing() {
+        let mut a = Audio { level: 0.5, muted: true };
+        a.set(0.37);
+        assert!((a.level - 0.37).abs() < 1e-9 && !a.muted);
+        a.set(-1.0);
+        assert!(a.level == 0.0 && a.muted && a.silent());
+        a.set(f64::NAN);
+        assert_eq!(a.level, 0.0);
     }
 }

@@ -1,7 +1,9 @@
 //! What every screen draws with: the artwork cache, the render context with its mouse wiring, tiles, rows of
 //! tiles, buttons and bars.
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use std::io::Read;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
@@ -207,6 +209,8 @@ pub struct Ui<'a, 'b> {
     pub fullscreen: bool,
     /// The user's volume and mute (the players' speaker button)
     pub audio: crate::audio::Audio,
+    /// The volume slider is being dragged (it stays out while it is)
+    pub volume_drag: bool,
 }
 
 /// A tile with a preview clip under it: its picture is drawn at `alpha` over the video, it paints no background of
@@ -216,6 +220,11 @@ pub struct Hole {
     pub col: usize,
     pub alpha: f32,
     pub spot: Spot,
+}
+
+/// The slider's level at window x, for a track at (x, width)
+fn level_at((x0, w): (f32, f32), x: Pixels) -> f64 {
+    f64::from(((f32::from(x) - x0) / w.max(1.0)).clamp(0.0, 1.0))
 }
 
 /// An invisible layer over its parent that writes where the parent lands on screen (window logical px) to `spot`, for
@@ -254,23 +263,103 @@ impl Ui<'_, '_> {
             .child(svg().path(icon).size(px(18.0)).text_color(crate::theme::white(1.0)))
     }
 
-    /// The players' speaker button: a click mutes or unmutes (the screen's (row, col) answers `Action::ToggleMute`),
-    /// the wheel over it turns the volume
-    pub fn volume_button(&mut self, id: impl Into<SharedString>, row: usize, col: usize) -> Stateful<Div> {
-        let icon = self.audio.icon();
-        let button = self
-            .hit(id, row, col)
-            .occlude()
+    /// The players' sound control, as YouTube's: the speaker button (a click mutes or unmutes: the screen's
+    /// (row, col) answers `Action::ToggleMute`) and a slider that slides out beside it while the pointer is over
+    /// either, or a drag on it lasts. A press on the slider sets the level, a drag (anywhere in the window) follows
+    /// the pointer; the wheel over the control turns it in steps.
+    pub fn volume_control(&mut self, id: &str, row: usize, col: usize) -> Stateful<Div> {
+        const TRACK: f32 = 64.0;
+        let audio = self.audio;
+        // A muted slider shows nothing, as YouTube's does
+        let shown = if audio.muted { 0.0 } else { audio.level as f32 };
+        let dragging = self.volume_drag;
+        let speaker = self
+            .hit(SharedString::from(format!("{id}-speaker")), row, col)
             .w(px(36.0))
             .h(px(36.0))
             .flex()
+            .flex_none()
             .items_center()
             .justify_center()
             .rounded(px(18.0))
-            .bg(crate::theme::black(0.5))
             .hover(|d| d.bg(crate::theme::white(0.25)))
-            .child(svg().path(icon).size(px(18.0)).text_color(crate::theme::white(1.0)));
-        self.volume_wheel(button)
+            .child(svg().path(audio.icon()).size(px(18.0)).text_color(crate::theme::white(1.0)));
+        // Where the track lands in the window (x, width), for the pointer's level
+        let track = Rc::new(Cell::new((0.0f32, TRACK)));
+        let entity = self.cx.entity().downgrade();
+        let measure = {
+            let track = track.clone();
+            canvas(
+                {
+                    let track = track.clone();
+                    move |b, _, _| track.set((f32::from(b.origin.x), f32::from(b.size.width)))
+                },
+                move |_, _, window, _| {
+                    if !dragging {
+                        return;
+                    }
+                    let (moved, ended) = (entity.clone(), entity);
+                    let at = track.clone();
+                    window.on_mouse_event(move |ev: &MouseMoveEvent, phase, _, cx| {
+                        if phase == DispatchPhase::Bubble && ev.pressed_button == Some(MouseButton::Left) {
+                            let level = level_at(at.get(), ev.position.x);
+                            moved.update(cx, |app, cx| app.volume_drag_to(level, cx)).ok();
+                        }
+                    });
+                    window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
+                        if phase == DispatchPhase::Bubble {
+                            ended.update(cx, |app, cx| app.volume_drag_end(cx)).ok();
+                        }
+                    });
+                },
+            )
+            .absolute()
+            .inset_0()
+        };
+        let slider = div()
+            .id(SharedString::from(format!("{id}-slider")))
+            .flex_none()
+            .h(px(36.0))
+            .w(px(0.0))
+            .overflow_hidden()
+            .group_hover("volume", |s| s.w(px(TRACK + 22.0)))
+            .when(dragging, |d| d.w(px(TRACK + 22.0)))
+            .cursor_pointer()
+            .on_mouse_down(
+                MouseButton::Left,
+                self.cx.listener(move |app, ev: &MouseDownEvent, _, cx| app.volume_drag_to(level_at(track.get(), ev.position.x), cx)),
+            )
+            .child(
+                div()
+                    .relative()
+                    .ml(px(8.0))
+                    .w(px(TRACK))
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .child(
+                        div()
+                            .w_full()
+                            .h(px(3.0))
+                            .rounded(px(2.0))
+                            .bg(crate::theme::white(0.3))
+                            .child(div().h_full().w(px(shown * TRACK)).rounded(px(2.0)).bg(crate::theme::white(1.0))),
+                    )
+                    .child(div().absolute().top(px(12.0)).left(px(shown * TRACK - 6.0)).size(px(12.0)).rounded(px(6.0)).bg(crate::theme::white(1.0)))
+                    .child(measure),
+            );
+        let control = div()
+            .id(SharedString::from(id.to_string()))
+            .group("volume")
+            .occlude()
+            .flex()
+            .items_center()
+            .h(px(36.0))
+            .rounded(px(18.0))
+            .bg(crate::theme::black(0.5))
+            .child(speaker)
+            .child(slider);
+        self.volume_wheel(control)
     }
 
     /// The wheel over `d` turns the volume (a player's picture and speaker button)

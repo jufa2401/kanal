@@ -53,7 +53,7 @@ The user interface is in Danish, like DR's.
 
 The [GitHub releases](https://github.com/jufa2401/kanal/releases) carry the TV app (tag `tv-v<version>`) and, from TV
 0.12.2 / desktop 0.10.2 on, the desktop app's distribution builds for macOS (Apple silicon) and Linux (x86_64) beside it,
-each with a `.sha256` (from the first tag after the Windows build was added, also an experimental Windows x86_64 zip). You can also build any of them yourself ([Build from source](#build-from-source)).
+each with a `.sha256` (from TV 0.12.3 / desktop 0.10.3 on, also an experimental Windows x86_64 zip). You can also build any of them yourself ([Build from source](#build-from-source)).
 
 ### LG webOS TV (rooted)
 

@@ -398,6 +398,8 @@ impl VodScreen {
         let fetch_id = id.clone();
         self.fetch = env.jobs.run(move |net| playstate::playback_cache().get(net, &kanal_core::session::LoginSession, &fetch_id).map_err(|e| e.message));
         self.next_pending = env.jobs.run(move |net| catalog::get_next(net, &id));
+        // Watched on another device a moment ago: DR's map is asked again (cached a minute) and the newer position kept
+        let _ = env.jobs.run(|_| playstate::sync_watched());
     }
 
     /// Where the new title is in its series: the season known already (the next episode, one picked on the shelf), else

@@ -50,6 +50,16 @@ gets the marker at once, a marked store is left alone. Nothing is mapped: DR's w
 when logged in, and the rest refills as the app runs. The id-keyed caches (`api::cache`, playback, prefetch) are in
 memory only.
 
+The resume store and DR's watched map (0.12.0, `playstate.rs`): `sync_watched()` (a worker; at start and login, when the app
+comes back to the front, when a title starts, and on `RefreshPersonal` after a report) merges `GET /account/profile/watched`
+into `resume`, which stays the cache. Each entry of DR's map is `{itemId, position, isFullyWatched, firstWatchedDate,
+lastWatchedDate}`; `Account::watched()` reads the last as `Watched::last_watched_ms`. Every local entry has a stamp (the saved
+form is `[id, position, fully watched, stamp]`; older three-element entries load with stamp 0): the player's and Markér's writes are
+stamped with this device's clock, a value taken from DR with DR's date. `StoreResume::merge_stamped_at` keeps a local value whose
+stamp is later than DR's date for the same title (a position reported while offline, DR's map lagging), otherwise takes DR's
+(also when DR sends no date); entries go in oldest first so the 300 kept are the newest of a longer history. A user's mark is
+still held against DR's map as before. Not done: a newer local position is not pushed back to DR (the next report does that).
+
 ## auth.rs (login, DR device flow)
 Login page flow (see views/account.ts; texts in `auth::text`):
 1. `let h = auth.begin_login();` (worker thread). Poll `h.events`:

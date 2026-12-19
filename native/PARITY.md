@@ -195,6 +195,13 @@ Phase UI-account, built and unit-tested on the host only (no TV, no real DR acco
   prepared start is kept, the newest wins (`core/src/prefetch.rs` `StartRest`, `PreparedStart`; `App::prefetching`,
   `DetailView::prepare_now`). One-press then skips both round trips; the start line says `prepared` or `cold`. Built; the smoke
   test's hunts assert the line and report prepared against cold (docs/tv-test.md).
+- [x] Resume from DR's positions (0.12.0, `core/src/playstate.rs`, `docs/account.md`): logged in, DR's `/account/profile/watched`
+  map (UUID -> position, `isFullyWatched`, `lastWatchedDate`) is merged into the local resume store at start, at login, when the app
+  comes back to the front, when a title starts and after a report; the local store stays the cache. Per title the newer value wins:
+  every local entry carries the time it was true (this device's clock for the player's and Markér's writes, DR's date for what DR
+  sent), a DR entry dated before it does not overwrite it, an entry without a date from DR does (as before). DR's history longer than
+  the 300 titles kept: the newest 300. Positions are still reported as before. A title half-watched on the phone or dr.dk resumes on
+  the TV with the toast "Fortsætter fra ...". Built, pending TV test (log: `resume: DR's watched map, N titles`)
 
 ## Remaining gaps (what the web app does that the native app does not, yet)
 

@@ -429,6 +429,10 @@ impl App {
         if v.tick {
             self.hub.borrow_mut().tick_now();
         }
+        if edge == Edge::Foreground && session::logged_in() {
+            // Watched on the phone meanwhile: DR's positions again
+            let _ = env.jobs.run(|_| playstate::sync_watched());
+        }
         if v.restart_live {
             let live = &self.live;
             top_of(&mut self.stack, &mut self.sections, self.current).foreground(ctx!(env, live));

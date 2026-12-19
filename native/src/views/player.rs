@@ -564,6 +564,8 @@ impl VodPlayerView {
         let fetch_id = id.clone();
         self.fetch = ctx.jobs.run(move |net| playstate::playback_cache().get(net, &crate::session::LoginSession, &fetch_id).map_err(|e| e.message));
         self.next_pending = ctx.jobs.run(move |net| catalog::get_next(net, &id));
+        // Watched on another device a moment ago: DR's map is asked again (cached a minute) and the newer position kept
+        let _ = ctx.jobs.run(|_| playstate::sync_watched());
         ctx.animate(Duration::from_millis(300));
     }
 

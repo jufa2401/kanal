@@ -35,6 +35,12 @@ pub trait ResumeStore: Send + Sync {
             self.put(&id, w);
         }
     }
+    /// DR's map with each entry's `lastWatchedDate` (Unix ms): the newer of DR's and the local value is kept (see
+    /// `StoreResume::merge_stamped_at`). Returns how many local values were newer. Default: DR's entries, as `merge`.
+    fn merge_stamped(&self, entries: Vec<(String, Watched, Option<i64>)>) -> usize {
+        self.merge(entries.into_iter().map(|(id, w, _)| (id, w)).collect());
+        0
+    }
     /// Markér som set / ikke set: kept at once, and held against DR's older map (`merge`)
     fn mark(&self, entries: Vec<(String, Watched)>) {
         for (id, w) in entries {
@@ -64,13 +70,22 @@ fn agrees(mark: &Watched, dr: &Watched) -> bool {
     if mark.is_fully_watched { dr.is_fully_watched } else { !dr.is_fully_watched && dr.position < 1.0 }
 }
 
-/// How an entry is saved: `[id, position, fully watched]`, oldest first
+/// How an entry is saved: `[id, position, fully watched, stamp]`, oldest first. The stamp is when the value was true
+/// (Unix ms: this device's clock for what the player or a mark wrote, DR's `lastWatchedDate` for what DR sent; 0 =
+/// unknown, also the three-element entries of builds before 0.12.0).
 #[derive(Serialize, Deserialize)]
-struct Saved(String, f64, bool);
+struct Saved(String, f64, bool, #[serde(default)] i64);
+
+/// Now, in Unix ms
+fn now_ms() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+}
 
 #[derive(Default)]
 struct Kept {
     map: HashMap<String, Watched>,
+    /// When each value was true (`Saved`); no entry = unknown
+    stamps: HashMap<String, i64>,
     /// Oldest first
     order: VecDeque<String>,
 }
@@ -78,7 +93,14 @@ struct Kept {
 impl Kept {
     fn remove(&mut self, id: &str) -> bool {
         self.order.retain(|k| k != id);
+        self.stamps.remove(id);
         self.map.remove(id).is_some()
+    }
+
+    /// `put`, and the value is true as of `ms`
+    fn put_at(&mut self, id: &str, w: Watched, ms: i64) {
+        self.put(id, w);
+        self.stamps.insert(id.to_string(), ms);
     }
 
     fn put(&mut self, id: &str, w: Watched) {
@@ -87,6 +109,7 @@ impl Kept {
         self.map.insert(id.to_string(), w);
         while self.order.len() > RESUME_MAX {
             if let Some(old) = self.order.pop_front() {
+                self.stamps.remove(&old);
                 self.map.remove(&old);
             }
         }
@@ -104,18 +127,27 @@ pub struct StoreResume {
 impl StoreResume {
     pub fn new(store: Arc<Store>) -> StoreResume {
         let mut kept = Kept::default();
-        for Saved(id, position, fully) in store.load::<Vec<Saved>>(RESUME_KEY).unwrap_or_default() {
-            kept.put(&id, Watched { position, is_fully_watched: fully });
+        for Saved(id, position, fully, stamp) in store.load::<Vec<Saved>>(RESUME_KEY).unwrap_or_default() {
+            kept.put_at(&id, Watched { position, is_fully_watched: fully }, stamp);
         }
         StoreResume { store, kept: Mutex::new(kept), held: Mutex::new(HashMap::new()) }
     }
 
     /// `merge` at `now`: DR's entries, except over a held mark DR does not agree with yet
     pub fn merge_at(&self, entries: Vec<(String, Watched)>, now: Instant) {
+        self.merge_stamped_at(entries.into_iter().map(|(id, w)| (id, w, None)).collect(), now);
+    }
+
+    /// DR's entries with their `lastWatchedDate`, at `now`: not over a held mark DR does not agree with yet, and not
+    /// over a local value that is newer than DR's (a position reported while offline, or DR's map lagging behind).
+    /// Without a date on DR's side its entry wins, as it did before 0.12.0. Oldest first, so the newest `RESUME_MAX`
+    /// are the ones kept when DR's history is longer. Returns how many differing local values were kept as newer.
+    pub fn merge_stamped_at(&self, mut entries: Vec<(String, Watched, Option<i64>)>, now: Instant) -> usize {
+        entries.sort_by_key(|e| e.2.unwrap_or(0));
         let mut held = self.held.lock().unwrap();
         let mut kept = self.kept.lock().unwrap();
-        let mut changed = false;
-        for (id, w) in entries {
+        let (mut changed, mut newer_here) = (false, 0);
+        for (id, w, dr_at) in entries {
             if let Some(h) = held.get(&id) {
                 if agrees(&h.mark, &w) || h.until.is_some_and(|u| now >= u) {
                     held.remove(&id);
@@ -123,18 +155,27 @@ impl StoreResume {
                     continue;
                 }
             }
-            if kept.map.get(&id) != Some(&w) {
-                kept.put(&id, w);
+            let here = kept.stamps.get(&id).copied().unwrap_or(0);
+            if dr_at.is_some_and(|t| here > t) && kept.map.contains_key(&id) {
+                if kept.map.get(&id) != Some(&w) {
+                    newer_here += 1;
+                }
+                continue;
+            }
+            let at = dr_at.unwrap_or(0);
+            if kept.map.get(&id) != Some(&w) || here != at {
+                kept.put_at(&id, w, at);
                 changed = true;
             }
         }
         if changed {
             self.save(&kept);
         }
+        newer_here
     }
 
     fn save(&self, kept: &Kept) {
-        let all: Vec<Saved> = kept.order.iter().filter_map(|id| kept.map.get(id).map(|w| Saved(id.clone(), w.position, w.is_fully_watched))).collect();
+        let all: Vec<Saved> = kept.order.iter().filter_map(|id| kept.map.get(id).map(|w| Saved(id.clone(), w.position, w.is_fully_watched, kept.stamps.get(id).copied().unwrap_or(0)))).collect();
         self.store.save(RESUME_KEY, &all);
     }
 }
@@ -149,12 +190,16 @@ impl ResumeStore for StoreResume {
         if kept.map.get(id) == Some(&w) {
             return;
         }
-        kept.put(id, w);
+        kept.put_at(id, w, now_ms());
         self.save(&kept);
     }
 
     fn merge(&self, entries: Vec<(String, Watched)>) {
         self.merge_at(entries, Instant::now());
+    }
+
+    fn merge_stamped(&self, entries: Vec<(String, Watched, Option<i64>)>) -> usize {
+        self.merge_stamped_at(entries, Instant::now())
     }
 
     fn mark(&self, entries: Vec<(String, Watched)>) {
@@ -163,7 +208,7 @@ impl ResumeStore for StoreResume {
         let mut kept = self.kept.lock().unwrap();
         for (id, w) in entries {
             held.insert(id.clone(), Held { mark: w.clone(), until });
-            kept.put(&id, w);
+            kept.put_at(&id, w, now_ms());
         }
         self.save(&kept);
     }
@@ -324,7 +369,10 @@ pub fn sync_watched() -> Result<usize, String> {
     let Some(s) = session::get().filter(|s| s.auth.is_logged_in()) else { return Ok(0) };
     let watched = s.account.watched().map_err(|e| e.message)?;
     let n = watched.len();
-    resume().merge(watched.into_iter().map(|(id, w)| (id, Watched { position: w.position, is_fully_watched: w.fully_watched })).collect());
+    let local_newer = resume().merge_stamped(
+        watched.into_iter().map(|(id, w)| (id, Watched { position: w.position, is_fully_watched: w.fully_watched }, w.last_watched_ms)).collect(),
+    );
+    crate::log(&format!("resume: DR's watched map, {n} titles{}", if local_newer > 0 { format!(", {local_newer} newer here kept") } else { String::new() }));
     Ok(n)
 }
 
@@ -490,5 +538,61 @@ mod tests {
         assert_eq!(s.get("h"), None);
         s.merge_at(vec![("g".into(), w(700.0, false))], t0);
         assert_eq!(s.get("g"), Some(w(700.0, false)));
+    }
+
+    #[test]
+    fn newer_of_local_and_dr() {
+        let s = StoreResume::new(Arc::new(Store::in_memory()));
+        let now = now_ms();
+        let t0 = Instant::now();
+        s.put("here", w(900.0, false));
+        s.put("there", w(100.0, false));
+        s.put("old", w(50.0, false));
+        let kept = s.merge_stamped_at(
+            vec![
+                // DR saw it before the local position: local stays
+                ("here".into(), w(300.0, false), Some(now - 60_000)),
+                // DR saw it after (the phone): DR wins
+                ("there".into(), w(2000.0, false), Some(now + 60_000)),
+                // No date from DR: it wins, as before
+                ("old".into(), w(75.0, false), None),
+                ("new".into(), w(10.0, true), Some(now)),
+            ],
+            t0,
+        );
+        assert_eq!(kept, 1);
+        assert_eq!(s.get("here"), Some(w(900.0, false)));
+        assert_eq!(s.get("there"), Some(w(2000.0, false)));
+        assert_eq!(s.get("old"), Some(w(75.0, false)));
+        assert_eq!(s.get("new"), Some(w(10.0, true)));
+        // A value taken from DR carries DR's date: a later DR entry replaces it
+        assert_eq!(s.merge_stamped_at(vec![("there".into(), w(2100.0, false), Some(now + 90_000))], t0), 0);
+        assert_eq!(s.get("there"), Some(w(2100.0, false)));
+    }
+
+    #[test]
+    fn merge_keeps_the_newest_of_a_long_history() {
+        let s = StoreResume::new(Arc::new(Store::in_memory()));
+        let entries: Vec<(String, Watched, Option<i64>)> = (0..RESUME_MAX as i64 + 20).rev().map(|i| (format!("t{i:04}"), w(i as f64, false), Some(1_000 + i))).collect();
+        s.merge_stamped_at(entries, Instant::now());
+        assert_eq!(s.get("t0000"), None);
+        assert_eq!(s.get("t0019"), None);
+        assert!(s.get("t0020").is_some());
+        assert!(s.get(&format!("t{:04}", RESUME_MAX + 19)).is_some());
+    }
+
+    #[test]
+    fn saved_positions_keep_their_dates_and_old_entries_load() {
+        let store = Arc::new(Store::in_memory());
+        let s = StoreResume::new(store.clone());
+        s.merge_stamped_at(vec![("a".into(), w(5.0, false), Some(777))], Instant::now());
+        let again = StoreResume::new(store.clone());
+        assert_eq!(again.get("a"), Some(w(5.0, false)));
+        assert_eq!(again.kept.lock().unwrap().stamps.get("a"), Some(&777));
+        // A store written before 0.12.0: three elements, no date
+        store.save(RESUME_KEY, &serde_json::json!([["x", 12.5, false], ["y", 1.0, true]]));
+        let old = StoreResume::new(store);
+        assert_eq!((old.get("x"), old.get("y")), (Some(w(12.5, false)), Some(w(1.0, true))));
+        assert_eq!(old.kept.lock().unwrap().stamps.get("x"), Some(&0));
     }
 }

@@ -215,6 +215,8 @@ pub enum PersonalEvent {
 pub struct Watched {
     pub position: f64,
     pub fully_watched: bool,
+    /// DR's `lastWatchedDate` (Unix ms), when it sends one: what the sync compares with the local copy
+    pub last_watched_ms: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -424,7 +426,11 @@ impl Account {
         Ok(self
             .profile_map("watched")?
             .as_object()
-            .map(|o| o.iter().map(|(id, w)| (id.clone(), Watched { position: w["position"].as_f64().unwrap_or(0.0), fully_watched: w["isFullyWatched"] == true })).collect())
+            .map(|o| o.iter().map(|(id, w)| (id.clone(), Watched {
+                position: w["position"].as_f64().unwrap_or(0.0),
+                fully_watched: w["isFullyWatched"] == true,
+                last_watched_ms: w["lastWatchedDate"].as_str().and_then(crate::danish_time::parse_iso),
+            })).collect())
             .unwrap_or_default())
     }
 
@@ -736,6 +742,16 @@ mod tests {
     }
 
     #[test]
+    fn watched_carries_the_last_watched_date() {
+        let (acc, http) = rig(true);
+        http.on(Method::Get, API_LOGIN, Ok(r#"{"a1": {"itemId": "a1", "position": 12, "isFullyWatched": false, "firstWatchedDate": "2026-12-01T10:00:00.000Z", "lastWatchedDate": "2026-12-02T10:00:00.500Z"}, "b2": {"position": 3}}"#));
+        let map = acc.watched().unwrap();
+        assert_eq!(map["a1"].last_watched_ms, crate::danish_time::parse_iso("2026-12-02T10:00:00.500Z"));
+        assert!(map["a1"].last_watched_ms.is_some());
+        assert_eq!(map["b2"].last_watched_ms, None);
+    }
+
+    #[test]
     fn watched_empty_body_and_errors() {
         let (acc, http) = rig(true);
         http.once(Method::Get, API_LOGIN, Ok(""));
@@ -795,12 +811,12 @@ mod tests {
     fn progress_rules() {
         let mut i = item("1", "episode", "x");
         i.duration = 1000.0;
-        assert_eq!(progress_of(&i, Some(&Watched { position: 2000.0, fully_watched: false })), Some(1.0));
-        assert_eq!(progress_of(&i, Some(&Watched { position: 0.0, fully_watched: false })), None);
-        assert_eq!(progress_of(&i, Some(&Watched { position: 10.0, fully_watched: true })), None);
+        assert_eq!(progress_of(&i, Some(&Watched { position: 2000.0, fully_watched: false, ..Default::default() })), Some(1.0));
+        assert_eq!(progress_of(&i, Some(&Watched { position: 0.0, fully_watched: false, ..Default::default() })), None);
+        assert_eq!(progress_of(&i, Some(&Watched { position: 10.0, fully_watched: true, ..Default::default() })), None);
         assert_eq!(progress_of(&i, None), None);
         i.duration = 0.0;
-        assert_eq!(progress_of(&i, Some(&Watched { position: 10.0, fully_watched: false })), None);
+        assert_eq!(progress_of(&i, Some(&Watched { position: 10.0, fully_watched: false, ..Default::default() })), None);
     }
 
     #[test]

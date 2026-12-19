@@ -131,6 +131,7 @@ export const PARITY_ITEMS: Record<string, { line: number; name: string }> = {
   "logged-in": { line: 167, name: "Logged in: Mit indhold, Min liste, Se videre, Log ud" },
   "min-liste": { line: 170, name: "Min liste" },
   settings: { line: 178, name: "Indstillinger" },
+  "resume-dr": { line: 198, name: "Resume from DR's positions (newer of local and DR)" },
 };
 
 const rep = (key: string, n: number): string[] => Array(n).fill(key);

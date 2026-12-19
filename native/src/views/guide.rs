@@ -452,9 +452,9 @@ mod tests {
         assert_eq!((WIN_X, WIN_W, WIN_H), (258, 1578, 579));
         assert!((BOX.h as f32 / BOX.w as f32 - 234.0 / 416.0).abs() < 0.002);
         // Five rows of 68 units fit the window (the web app's channel list)
-        assert!(ROWS_TOP + 5 * ROW_PITCH <= 386);
-        assert!(GRID_Y + WIN_H <= H);
+        const { assert!(ROWS_TOP + 5 * ROW_PITCH <= 386) };
+        const { assert!(GRID_Y + WIN_H <= H) };
         // Preview box and window do not overlap
-        assert!(BOX.y + BOX.h < GRID_Y);
+        const { assert!(BOX.y + BOX.h < GRID_Y) };
     }
 }

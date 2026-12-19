@@ -34,6 +34,8 @@ pub enum Zone {
 
 /// What a key did
 #[derive(Debug, PartialEq)]
+// Returned once per key press: boxing the item would touch every match
+#[allow(clippy::large_enum_variant)]
 pub enum ShelfKey {
     /// Handled here
     Used,
@@ -293,6 +295,6 @@ mod tests {
         // The focused tile grows 10 %: its top stays clear of the tabs
         let grown = (size.h as f32 * (FOCUS_SCALE - 1.0) / 2.0).ceil() as i32 + RING;
         assert!(TABS_Y + SEASON_H < ROW_Y + size.head - grown);
-        assert!(SHADE_Y > 0);
+        const { assert!(SHADE_Y > 0) };
     }
 }

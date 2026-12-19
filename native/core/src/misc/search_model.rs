@@ -55,6 +55,8 @@ pub fn letters() -> Vec<Letter> {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+// A search result is one or the other, in a list of at most a few hundred: boxing would touch every match
+#[allow(clippy::large_enum_variant)]
 pub enum ResultItem {
     Letter(Letter),
     Item(SearchItem),

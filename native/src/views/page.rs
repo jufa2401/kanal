@@ -383,9 +383,9 @@ impl PageView {
         let mut offset = 0;
         if self.menu_hidden() {
             offset = if self.hero.is_some() { HERO_H } else { 0 } - SCROLL_TOP;
-            for j in 0..self.focus.max(0) as usize {
-                if !self.rows[j].empty() {
-                    offset += row_pitch(self.rows[j].data.kind);
+            for row in self.rows.iter().take(self.focus.max(0) as usize) {
+                if !row.empty() {
+                    offset += row_pitch(row.data.kind);
                 }
             }
         }

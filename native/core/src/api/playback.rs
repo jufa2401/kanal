@@ -11,6 +11,7 @@
 //!  - WebVTT subtitle files: foreign-language parts only, and Danish for everything
 //!  - time codes of the intro, the summary ("previously on") and the end credits of some titles (`Playback::intro`,
 //!    `summary`, `credits`)
+//!
 //! Some versions are HLS only with AES-128 encrypted segments; an unencrypted version is taken first if DR has
 //! both. Without a login there is no playback: the new backend's `/items/{uuid}/videos` answers `sub=Anonymous2`
 //! with 400 "Cannot find the free offer" and `sub=Anonymous` with "not allowed" (2026-12-14), so a logged-out
@@ -298,11 +299,10 @@ pub struct PlaybackCache {
 impl PlaybackCache {
     pub fn get(&self, http: &dyn Http, session: &dyn Session, item_id: &str) -> Result<Playback, HttpError> {
         let key = videos_url(item_id);
-        if let Some((at, p)) = self.entries.lock().unwrap().get(&key) {
-            if at.elapsed() < VIDEOS_TTL {
+        if let Some((at, p)) = self.entries.lock().unwrap().get(&key)
+            && at.elapsed() < VIDEOS_TTL {
                 return Ok(p.clone());
             }
-        }
         let p = fetch_playback(http, session, item_id)?;
         let mut entries = self.entries.lock().unwrap();
         if entries.len() > 50 {
@@ -573,10 +573,7 @@ pub fn subtitle_options(p: &Playback) -> Vec<Subtitles> {
 
 /// The subtitle file for a choice
 pub fn subtitle_file(p: &Playback, choice: Subtitles) -> Option<&Subtitle> {
-    p.subtitles.iter().find(|s| match (s.kind, choice) {
-        (SubtitleKind::Foreign, Subtitles::Foreign) | (SubtitleKind::All, Subtitles::All) => true,
-        _ => false,
-    })
+    p.subtitles.iter().find(|s| matches!((s.kind, choice), (SubtitleKind::Foreign, Subtitles::Foreign) | (SubtitleKind::All, Subtitles::All)))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

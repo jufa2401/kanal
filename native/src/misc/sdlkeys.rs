@@ -112,6 +112,7 @@ pub fn lookup(scancode: i32) -> Option<Key> {
 }
 
 /// Whether a scancode is one of the unmeasured candidates (for the log: "LIST/GUIDE candidate seen")
+#[cfg(test)]
 pub fn is_candidate(scancode: i32) -> bool {
     CANDIDATES.iter().any(|(c, _)| *c == scancode)
 }

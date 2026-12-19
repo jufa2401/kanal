@@ -1070,7 +1070,7 @@ mod tests {
         assert_eq!(st, 200);
         let text = String::from_utf8(body).unwrap();
         println!("{text}");
-        let video = text.lines().filter(|l| l.starts_with("http://127.0.0.1")).next_back().unwrap().to_string();
+        let video = text.lines().rfind(|l| l.starts_with("http://127.0.0.1")).unwrap().to_string();
         let (st, _, body) = request(proxy.port, "GET", path_of(&video), None);
         assert_eq!(st, 200);
         let vtext = String::from_utf8(body).unwrap();

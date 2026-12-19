@@ -144,7 +144,7 @@ fn parse_timing(line: &str) -> Option<Cue> {
     let start = parse_time(line[..arrow].trim());
     let end = parse_time(after);
     // A cue that ends before it starts would never be visible
-    if start < 0.0 || !(end > start) {
+    if start < 0.0 || end.partial_cmp(&start) != Some(std::cmp::Ordering::Greater) {
         return None;
     }
     Some(Cue { start, end, text: String::new() })

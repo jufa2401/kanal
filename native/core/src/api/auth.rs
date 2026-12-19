@@ -776,8 +776,8 @@ mod tests {
     fn logged_in(rig: &Rig, refreshable: bool) {
         rig.auth.keep(Session {
             refresh_token: "rt-1".into(),
-            account: Some(token("acc-1", T0, 24 * 3600_000, refreshable)),
-            profile: Some(token("prof-1", T0, 24 * 3600_000, refreshable)),
+            account: Some(token("acc-1", T0, 24 * 3_600_000, refreshable)),
+            profile: Some(token("prof-1", T0, 24 * 3_600_000, refreshable)),
             profile_id: "pid-1".into(),
             name: "Ada".into(),
             api: API.into(),
@@ -880,15 +880,15 @@ mod tests {
 
     #[test]
     fn renewal_margin() {
-        let day = 24 * 3600_000;
+        let day = 24 * 3_600_000;
         let t = token("x", T0, day, true);
         // Half a day, capped at 10 h: due when under 10 h are left
-        assert!(!needs_renew(Some(&t), T0 + 13 * 3600_000));
-        assert!(needs_renew(Some(&t), T0 + 15 * 3600_000));
+        assert!(!needs_renew(Some(&t), T0 + 13 * 3_600_000));
+        assert!(needs_renew(Some(&t), T0 + 15 * 3_600_000));
         // A short token is due at half its life
-        let short = token("x", T0, 2 * 3600_000, true);
-        assert!(!needs_renew(Some(&short), T0 + 3600_000 - 1));
-        assert!(needs_renew(Some(&short), T0 + 3600_000 + 1));
+        let short = token("x", T0, 2 * 3_600_000, true);
+        assert!(!needs_renew(Some(&short), T0 + 3_600_000 - 1));
+        assert!(needs_renew(Some(&short), T0 + 3_600_000 + 1));
         assert!(needs_renew(None, T0));
     }
 
@@ -1049,7 +1049,7 @@ mod tests {
         let r = rig();
         logged_in(&r, true);
         // Later than half a token's life: due
-        r.now.store(T0 + 20 * 3600_000, Ordering::SeqCst);
+        r.now.store(T0 + 20 * 3_600_000, Ordering::SeqCst);
         r.http.on(Method::Post, &format!("{OIDC}/token"), Ok(r#"{"access_token":"at2","id_token":"idt2"}"#));
         r.http.on(Method::Post, &format!("{API}/authorization/exchange"), Ok(r#"[{"Token":"acc-tok","TokenType":"UserAccount","Expires":"2027-06-01T00:00:00Z","IsRefreshable":true},{"Token":"prof-tok","TokenType":"UserProfile","Expires":"2027-06-01T00:00:00Z","IsRefreshable":true,"ProfileId":"pid-9"}]"#));
         assert!(r.auth.renew_if_due());
@@ -1074,7 +1074,7 @@ mod tests {
     fn a_saved_session_of_the_old_backend_is_renewed_on_the_new_one_at_once() {
         // As saved before the move (also by 4783d39, with its "platform" token): no backend marker
         let store = Arc::new(Store::in_memory());
-        let fresh = json!({"value": "old", "issued": T0, "expires": T0 + 24 * 3600_000, "refreshable": true});
+        let fresh = json!({"value": "old", "issued": T0, "expires": T0 + 24 * 3_600_000, "refreshable": true});
         store.save(keys::SESSION, &json!({"refreshToken": "rt-1", "account": fresh, "profile": fresh, "profileId": "old-pid", "name": "Ada", "platform": fresh}));
         let r = rig_with(store);
         assert!(r.auth.is_logged_in());
@@ -1198,7 +1198,7 @@ mod tests {
     fn concurrent_401s_renew_once() {
         let r = rig();
         logged_in(&r, true);
-        r.now.store(T0 + 20 * 3600_000, Ordering::SeqCst);
+        r.now.store(T0 + 20 * 3_600_000, Ordering::SeqCst);
         r.http.on(Method::Post, &format!("{OIDC}/token"), Ok(OIDC_TOKENS));
         r.http.on(Method::Post, &format!("{API}/authorization/exchange"), Ok(EXCHANGE));
         let handles: Vec<_> = (0..4)

@@ -9,6 +9,7 @@
 //!   query as running; `answered` is also called with `None` when the call failed, to free the slot);
 //! - on the app becoming visible: `if net.visible(now) { query ... }` the same way;
 //! - each returned `Some(online)` is a change to tell listeners (the offline screen, `status::StatusBoard::on_network`).
+//!
 //! Without a connection manager (no Luna) use `Network::without_manager` and `set_online` from whatever else tells.
 //!
 //! Changes are logged once each: `told`/`answered` return the line to log through `take_note`.

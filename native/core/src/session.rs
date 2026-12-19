@@ -221,7 +221,7 @@ mod tests {
             "vodItemWatchPath": "/se/x_1234", "vodItemId": "u-1234", "customFields": {"ChannelId": "192100"}}));
         let c = from_account(&ev);
         let e = c.event.clone().unwrap();
-        assert_eq!((e.channel_id.as_str(), e.vod_id.as_str(), e.end - e.start), ("192100", "/se/x_1234", 2 * 3600_000));
+        assert_eq!((e.channel_id.as_str(), e.vod_id.as_str(), e.end - e.start), ("192100", "/se/x_1234", 2 * 3_600_000));
         assert_eq!(to_account(&c).event, ev.event);
         for l in [catalog::UserList::Continue, catalog::UserList::Bookmarks] {
             assert_eq!(from_account_list(to_account_list(l)), l);

@@ -679,7 +679,7 @@ mod tests {
         assert!(!b.show_title);
         let tiny = p("t", "A", NOW, NOW + MIN);
         assert_eq!(g.cell_box(&tiny).width, CELL_MIN_WIDTH);
-        let edge = p("w", "A", NOW, (NOW + 7 * MIN)); // 49 - 6 = 43 >= 40
+        let edge = p("w", "A", NOW, NOW + 7 * MIN); // 49 - 6 = 43 >= 40
         assert!(g.cell_box(&edge).show_title);
         let edge2 = p("w2", "A", NOW, NOW + 6 * MIN + 30_000); // 45.5 -> 46 - 6 = 40
         assert!(g.cell_box(&edge2).show_title);

@@ -291,11 +291,10 @@ pub fn parse_channels(list: &str, extra: Option<&str>) -> Result<Vec<Channel>, S
     let event = extra
         .and_then(|t| serde_json::from_str::<Value>(t).ok())
         .and_then(|v| to_channel(v.get("item").unwrap_or(&v)));
-    if let Some(event) = event {
-        if !channels.iter().any(|c| c.id == event.id || (!event.number.is_empty() && c.number == event.number)) {
+    if let Some(event) = event
+        && !channels.iter().any(|c| c.id == event.id || (!event.number.is_empty() && c.number == event.number)) {
             channels.push(event);
         }
-    }
     Ok(channels)
 }
 

@@ -570,8 +570,8 @@ mod tests {
         assert_eq!((BOX.x, BOX.y, BOX.w), (1056, 120, 780));
         assert!((BOX.h as f32 / BOX.w as f32 - 293.0 / 520.0).abs() < 0.002);
         // Five rows fit between the menu and the bottom edge, the shelf's bottom lines up with the list's
-        assert!(LIST_Y + 4 * ROW_PITCH + ROW_H <= H);
-        assert!(SHELF.y + SHELF.h <= H);
+        const { assert!(LIST_Y + 4 * ROW_PITCH + ROW_H <= H) };
+        const { assert!(SHELF.y + SHELF.h <= H) };
     }
 
     #[test]

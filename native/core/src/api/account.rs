@@ -199,6 +199,8 @@ pub struct ListChange {
 
 /// What the UI thread hears (see `Account::subscribe`)
 #[derive(Debug, Clone, PartialEq)]
+// One short-lived value per event (moved to the UI thread once): boxing the item would touch every match
+#[allow(clippy::large_enum_variant)]
 pub enum PersonalEvent {
     /// Add or remove the tile on every screen that shows the list (each view's `listChanged`)
     ListChanged(ListChange),
@@ -278,6 +280,8 @@ pub fn remove_question(title: &str, list: UserList) -> String {
 
 /// What LIST on a tile did (actions.ts `listKey`); `toast` is the message to show
 #[derive(Debug, Clone, PartialEq)]
+// Returned once per LIST press: boxing the item would touch every match
+#[allow(clippy::large_enum_variant)]
 pub enum ListKey {
     /// Not something that goes on "Min liste": the key does nothing there
     NotListable,
@@ -658,7 +662,7 @@ mod tests {
         let store = Arc::new(Store::in_memory());
         if logged_in {
             let now = super::super::auth::now_ms();
-            let t = |v: &str| Token { value: v.into(), issued: now, expires: now + 48 * 3600_000, refreshable: true };
+            let t = |v: &str| Token { value: v.into(), issued: now, expires: now + 48 * 3_600_000, refreshable: true };
             store.save(keys::SESSION, &Session { refresh_token: "r".into(), account: Some(t("acc")), profile: Some(t("prof")), profile_id: "p".into(), name: "J".into(), api: super::super::auth::API.into() });
         }
         let http = Arc::new(MockHttp::new());

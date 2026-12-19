@@ -266,6 +266,10 @@ impl<T: Clone> TtlCache<T> {
         self.entries.len()
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
     /// Forget everything (logging in or out changes what DR sends)
     pub fn clear(&mut self) {
         self.entries.clear();
@@ -485,7 +489,7 @@ mod tests {
         assert_eq!(parse_iso_ms("1970-01-01"), Some(0));
         assert_eq!(parse_iso_ms("2000-03-01T00:00:00.5Z"), Some(951_868_800_500));
         assert_eq!(parse_iso_ms("2026-12-03T21:00:00+01:00"), Some(1_796_328_000_000));
-        assert_eq!(parse_iso_ms("2026-12-03T20:00:00-02:30"), Some(1_796_328_000_000 + 2 * 3600_000 + 30 * 60_000));
+        assert_eq!(parse_iso_ms("2026-12-03T20:00:00-02:30"), Some(1_796_328_000_000 + 2 * 3_600_000 + 30 * 60_000));
         assert_eq!(parse_iso_ms("1969-12-31T23:59:59Z"), Some(-1000));
         assert_eq!(parse_iso_ms("nonsense"), None);
         assert_eq!(parse_iso_ms("2026-13-01"), None);

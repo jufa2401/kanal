@@ -6,6 +6,7 @@
 #   desktop/scripts/remote-build.sh           # mirror the sources, cargo build --release, copy the binary back
 #   desktop/scripts/remote-build.sh test      # mirror the sources, cargo test --release (nothing copied)
 #   desktop/scripts/remote-build.sh both      # test, then build and copy
+#   desktop/scripts/remote-build.sh clippy    # mirror the sources, cargo clippy --all-targets (nothing copied; the repo wants it clean)
 #   desktop/scripts/remote-build.sh [mode] --dist   # the distribution build: Cisco's OpenH264 downloaded at run time
 #                                                   # (--no-default-features --features h264-cisco) instead of
 #                                                   # OpenH264 compiled in (native/docs/h264-variants.md); then
@@ -44,10 +45,10 @@ MODE=build
 FEATURES=""
 for arg in "$@"; do
     case "$arg" in
-        build | test | both) MODE="$arg" ;;
+        build | test | both | clippy) MODE="$arg" ;;
         --dist) FEATURES=" --no-default-features --features h264-cisco" ;;
         *)
-            echo "usage: $0 [build|test|both] [--dist]" >&2
+            echo "usage: $0 [build|test|both|clippy] [--dist]" >&2
             exit 2
             ;;
     esac
@@ -81,6 +82,11 @@ remote() {
     ssh -o BatchMode=yes "$HOST" \
         "cd ~/$DIR/desktop && PATH=\$HOME/.cargo/bin:\$PATH KANAL_COMMIT=$commit KANAL_DR_CLIENT_ID=${KANAL_DR_CLIENT_ID:-} CARGO_BUILD_JOBS=$JOBS nice -n 10 cargo $1"
 }
+
+if [[ "$MODE" == clippy ]]; then
+    echo "remote-build: cargo clippy --all-targets$FEATURES"
+    remote "clippy --all-targets$FEATURES"
+fi
 
 if [[ "$MODE" == test || "$MODE" == both ]]; then
     echo "remote-build: cargo test --release$FEATURES"

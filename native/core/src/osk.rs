@@ -166,11 +166,11 @@ impl Osk {
                 if self.line == 0 {
                     return NavResult::AtTop;
                 }
-                self.to_line(self.line - 1);
+                self.go_to_line(self.line - 1);
             }
             Nav::Down => {
                 if self.line + 1 < self.keys.len() {
-                    self.to_line(self.line + 1);
+                    self.go_to_line(self.line + 1);
                 } else {
                     return NavResult::PastBottom;
                 }
@@ -180,7 +180,7 @@ impl Osk {
     }
 
     /// Up/Down between lines: the key under the same spot (`toLine`)
-    fn to_line(&mut self, line: usize) {
+    fn go_to_line(&mut self, line: usize) {
         let key = &self.keys[self.line][self.col];
         // Twice the middle, to stay in integers
         let middle2 = 2 * key.start + key.units;

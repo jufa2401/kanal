@@ -122,7 +122,7 @@ corresponding source of the LGPL parts must then be added to this file. The app 
 DR's; its icons are our own drawing.
 
 ==============================================================================
-Part 2: Rust crates (515) compiled into the desktop app
+Part 2: Rust crates (514) compiled into the desktop app
 ==============================================================================
 
 Crate, version and the licence its authors declare (an SPDX expression: "A OR B" lets the user pick one). The
@@ -153,7 +153,7 @@ async-broadcast 0.7.2  MIT OR Apache-2.0
 async-channel 2.5.0  Apache-2.0 OR MIT
 async-executor 1.14.1  Apache-2.0 OR MIT
 async-fs 2.3.0  Apache-2.0 OR MIT
-async-io 2.6.0  Apache-2.0 OR MIT
+async-io 2.7.0  Apache-2.0 OR MIT
 async-lock 3.5.0  Apache-2.0 OR MIT
 async-net 2.0.0  Apache-2.0 OR MIT
 async-process 2.6.0  Apache-2.0 OR MIT
@@ -175,7 +175,7 @@ bit_field 0.10.4  MIT OR Apache-2.0
 bitflags 1.3.2  MIT/Apache-2.0
 bitflags 2.13.2  MIT OR Apache-2.0
 block-buffer 0.10.4  MIT OR Apache-2.0
-block-buffer 0.12.2  MIT OR Apache-2.0
+block-buffer 0.12.3  MIT OR Apache-2.0
 block-padding 0.4.2  MIT OR Apache-2.0
 block2 0.6.2  MIT  (licence text from its repository)
 blocking 1.7.0  Apache-2.0 OR MIT
@@ -213,7 +213,7 @@ crossbeam-epoch 0.9.21  MIT OR Apache-2.0
 crossbeam-utils 0.8.23  MIT OR Apache-2.0
 crypto-common 0.1.7  MIT OR Apache-2.0
 crypto-common 0.2.2  MIT OR Apache-2.0
-ctor 1.0.14  Apache-2.0 OR MIT
+ctor 1.0.15  Apache-2.0 OR MIT
 ctr 0.10.1  MIT OR Apache-2.0
 ctutils 0.4.9  Apache-2.0 OR MIT
 data-url 0.3.2  MIT OR Apache-2.0
@@ -317,7 +317,7 @@ html5ever 0.27.0  MIT OR Apache-2.0
 http-body 1.1.0  MIT
 http 1.6.0  MIT OR Apache-2.0
 httparse 1.10.1  MIT OR Apache-2.0
-httpdate 1.0.3  MIT OR Apache-2.0
+httpdate 1.0.4  MIT OR Apache-2.0
 hybrid-array 0.4.16  MIT OR Apache-2.0
 icu_collections 2.4.0  Unicode-3.0
 icu_locale_core 2.4.0  Unicode-3.0
@@ -339,7 +339,7 @@ indexmap 2.15.0  Apache-2.0 OR MIT
 inotify-sys 0.1.8  ISC
 inotify 0.11.5  ISC
 inout 0.2.6  MIT OR Apache-2.0
-inventory 0.3.25  MIT OR Apache-2.0
+inventory 0.3.27  MIT OR Apache-2.0
 is-docker 0.2.0  MIT
 is-wsl 0.4.0  MIT
 itertools 0.14.0  MIT OR Apache-2.0
@@ -354,15 +354,15 @@ keyring-core 1.1.0  MIT OR Apache-2.0
 keyring 4.2.0  MIT OR Apache-2.0
 khronos-egl 6.0.0  MIT/Apache-2.0
 kstring 2.0.5  MIT OR Apache-2.0
-kurbo 0.13.1  Apache-2.0 OR MIT
+kurbo 0.13.2  Apache-2.0 OR MIT
 lazy_static 1.5.1  MIT OR Apache-2.0
 lebe 0.5.3  BSD-3-Clause
-libbz2-rs-sys 0.2.7  bzip2-1.0.6
+libbz2-rs-sys 0.2.8  bzip2-1.0.6
 libc 0.2.191  MIT OR Apache-2.0
 libloading 0.8.9  ISC
 libm 0.2.16  MIT
 linebender_resource_handle 0.1.1  Apache-2.0 OR MIT
-link-section 0.19.4  Apache-2.0 OR MIT
+link-section 0.19.5  Apache-2.0 OR MIT
 linux-raw-sys 0.12.1  Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
 litemap 0.8.3  Unicode-3.0
 lock_api 0.4.14  MIT OR Apache-2.0
@@ -393,7 +393,7 @@ new_debug_unreachable 1.0.6  MIT
 nom 7.1.3  MIT
 notify-rust 4.19.0  MIT OR Apache-2.0
 notify-types 2.3.1  MIT OR Apache-2.0
-notify 9.0.0  CC0-1.0
+notify 9.0.1  CC0-1.0
 num-bigint-dig 0.9.1  MIT/Apache-2.0
 num-bigint 0.4.8  MIT OR Apache-2.0
 num-complex 0.4.6  MIT OR Apache-2.0
@@ -478,7 +478,7 @@ rand 0.9.5  MIT OR Apache-2.0
 rand_chacha 0.9.0  MIT OR Apache-2.0
 rand_core 0.10.1  MIT OR Apache-2.0
 rand_core 0.9.5  MIT OR Apache-2.0
-rangemap 1.9.0  MIT/Apache-2.0
+rangemap 1.10.0  MIT/Apache-2.0
 raw-window-handle 0.6.2  MIT OR Apache-2.0 OR Zlib
 rayon-core 1.13.0  MIT OR Apache-2.0
 rayon 1.12.0  MIT OR Apache-2.0
@@ -500,7 +500,7 @@ rust-i18n-support 4.2.4  MIT  (licence text from its repository)
 rust-i18n 4.2.4  MIT
 rustc-demangle 0.1.28  MIT/Apache-2.0
 rustc-hash 1.1.0  Apache-2.0/MIT
-rustc-hash 2.1.4  Apache-2.0 OR MIT
+rustc-hash 2.1.5  Apache-2.0 OR MIT
 rustix 1.1.6  Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
 rustls-pki-types 1.16.0  MIT OR Apache-2.0
 rustls-webpki 0.103.17  ISC
@@ -534,10 +534,9 @@ skrifa 0.44.0  MIT OR Apache-2.0
 skrifa 0.50.0  MIT OR Apache-2.0
 slab 0.4.12  MIT
 slotmap 1.1.1  Zlib
-smallvec 1.16.6  MIT OR Apache-2.0
+smallvec 1.16.7  MIT OR Apache-2.0
 smol 2.0.2  Apache-2.0 OR MIT
 smol_str 0.3.7  MIT OR Apache-2.0
-socket2 0.6.7  MIT OR Apache-2.0
 souvlaki 0.9.3  MIT
 spin 0.10.1  MIT
 spin 0.9.9  MIT
@@ -566,7 +565,7 @@ tiny_http 0.12.0  MIT OR Apache-2.0
 tinystr 0.8.5  Unicode-3.0
 tinyvec 1.13.3  Zlib OR Apache-2.0 OR MIT
 tracing-core 0.1.37  MIT
-tracing 0.1.44  MIT
+tracing 0.1.45  MIT
 triomphe 0.1.17  MIT OR Apache-2.0
 ttf-parser 0.25.1  MIT OR Apache-2.0
 typenum 1.20.1  MIT OR Apache-2.0
@@ -622,7 +621,7 @@ yoke 0.8.4  Unicode-3.0
 zbus-lockstep 0.5.2  MIT
 zbus-secret-service-keyring-store 1.0.1  MIT OR Apache-2.0
 zbus 5.19.0  MIT
-zbus 6.6.0  MIT
+zbus 6.7.0  MIT
 zbus_names 4.3.5  MIT
 zbus_utils 6.2.0  MIT
 zbus_xml 5.2.1  MIT
@@ -638,9 +637,9 @@ zgvariant 2.0.0  MIT
 zmij 1.0.23  MIT
 zocket 0.2.1  MIT
 zruntime 0.2.5  MIT
-zune-core 0.5.4  MIT OR Apache-2.0 OR Zlib
-zune-inflate 0.2.54  MIT OR Apache-2.0 OR Zlib  (licence text from its repository)
-zune-jpeg 0.5.15  MIT OR Apache-2.0 OR Zlib
+zune-core 0.5.5  MIT OR Apache-2.0 OR Zlib
+zune-inflate 0.2.55  MIT OR Apache-2.0 OR Zlib
+zune-jpeg 0.5.17  MIT OR Apache-2.0 OR Zlib
 zvariant 5.15.1  MIT
 zvariant_utils 4.2.0  MIT
 
@@ -649,7 +648,7 @@ Part 3: licence texts
 ==============================================================================
 
 [1] Apache License, Version 2.0
-Used by: accesskit 0.24.1, accesskit_atspi_common 0.19.1, accesskit_consumer 0.38.0, accesskit_macos 0.26.3, accesskit_unix 0.22.1, addr2line 0.27.1, aead 0.6.1, aes 0.9.4, aes-gcm 0.11.1, allocator-api2 0.2.22, anyhow 1.0.105, apple-native-keyring-store 1.0.3, arc-swap 1.9.5, arrayvec 0.7.9, ascii 1.1.0, async-broadcast 0.7.2, async-channel 2.5.0, async-executor 1.14.1, async-fs 2.3.0, async-io 2.6.0, async-lock 3.5.0, async-net 2.0.0, async-process 2.6.0, async-signal 0.2.15, async-task 4.8.0, atomic-waker 1.1.2, atomic_refcell 0.1.14, atspi 0.29.0, atspi-common 0.13.0, atspi-proxies 0.13.0, backtrace 0.3.77, base64 0.23.1, bit-set 0.11.1, bit-vec 0.10.2, bit_field 0.10.4, bitflags 1.3.2, bitflags 2.13.2, block-buffer 0.10.4, block-buffer 0.12.2, block-padding 0.4.2, block2 0.6.2, blocking 1.7.0, bstr 1.14.0, bytemuck 1.25.2, bzip2 0.6.1, cbc 0.2.1, cfg-if 1.0.5, chunked_transfer 1.5.0, cipher 0.5.2, cmov 0.5.4, codespan-reporting 0.13.1, concurrent-queue 2.5.0, const-oid 0.10.3, core-foundation 0.10.1, core-foundation-sys 0.8.7, core-graphics 0.24.0, core-graphics-types 0.2.0, core-text 21.0.0, cosmic-text 0.19.0, cpubits 0.1.1, cpufeatures 0.2.17, cpufeatures 0.3.2, crc32fast 1.5.6, crossbeam-deque 0.8.8, crossbeam-epoch 0.9.21, crossbeam-utils 0.8.23, crypto-common 0.1.7, crypto-common 0.2.2, ctor 1.0.14, ctr 0.10.1, ctutils 0.4.9, data-url 0.3.2, derive_builder 0.20.2, digest 0.10.7, digest 0.11.3, dispatch2 0.3.1, downcast-rs 1.2.1, dyn-clone 1.0.20, either 1.19.0, equivalent 1.0.3, errno 0.3.15, euclid 0.22.14, event-listener 5.4.2, event-listener-strategy 0.5.4, fastrand 2.5.0, fdeflate 0.3.7, flate2 1.1.11, float-ord 0.3.2, flume 0.12.0, foreign-types 0.5.0, foreign-types-shared 0.3.1, form_urlencoded 1.2.3, futf 0.1.5, futures 0.3.34, futures-channel 0.3.34, futures-core 0.3.34, futures-executor 0.3.34, futures-io 0.3.34, futures-lite 2.7.0, futures-sink 0.3.34, futures-task 0.3.34, futures-util 0.3.34, ghash 0.6.0, gif 0.14.2, gimli 0.34.1, glow 0.18.0, gpu-allocator 0.28.0, gstreamer 0.25.4, gstreamer-base 0.25.4, gstreamer-video 0.25.4, half 2.7.1, hash32 0.3.1, hashbrown 0.16.1, hashbrown 0.17.2, heapless 0.9.4, hex 0.4.3, hkdf 0.13.0, hmac 0.13.0, html5ever 0.27.0, http 1.6.0, httparse 1.10.1, httpdate 1.0.3, hybrid-array 0.4.16, idna 1.1.0, idna_adapter 1.2.2, image 0.25.10, image-webp 0.2.5, indexmap 2.15.0, inout 0.2.6, inventory 0.3.25, itertools 0.14.0, itertools 0.15.0, itoa 1.0.19, keyring 4.2.0, keyring-core 1.1.0, khronos-egl 6.0.0, kstring 2.0.5, kurbo 0.13.1, lazy_static 1.5.1, libc 0.2.191, linebender_resource_handle 0.1.1, link-section 0.19.4, linux-raw-sys 0.12.1, lock_api 0.4.14, log 0.4.35, mach2 0.6.0, macro_rules_attribute 0.2.3, markup5ever 0.12.1, markup5ever_rcdom 0.3.0, md-5 0.11.0, memmap2 0.9.12, minimal-lexical 0.2.1, miniz_oxide 0.8.9, miniz_oxide 0.9.1, moxcms 0.8.2, multiversion 0.8.1, naga 31.0.1, naga-types 31.0.1, notify-rust 4.19.0, notify-types 2.3.1, num 0.4.3, num-bigint 0.4.8, num-bigint-dig 0.9.1, num-complex 0.4.6, num-integer 0.1.47, num-iter 0.1.46, num-rational 0.4.2, num-traits 0.2.19, num_cpus 1.17.0, objc-sys 0.3.5, objc2 0.5.3, objc2 0.6.5, objc2-app-kit 0.2.2, objc2-app-kit 0.3.2, objc2-av-foundation 0.3.2, objc2-av-kit 0.3.2, objc2-avf-audio 0.3.2, objc2-cloud-kit 0.3.2, objc2-core-audio 0.3.2, objc2-core-audio-types 0.3.2, objc2-core-data 0.3.2, objc2-core-foundation 0.3.2, objc2-core-graphics 0.3.2, objc2-core-image 0.3.2, objc2-core-media 0.3.2, objc2-core-services 0.3.2, objc2-core-text 0.3.2, objc2-core-video 0.3.2, objc2-encode 4.1.0, objc2-foundation 0.2.2, objc2-foundation 0.3.2, objc2-image-io 0.3.2, objc2-media-player 0.3.2, objc2-media-toolbox 0.3.2, objc2-metal 0.3.2, objc2-quartz-core 0.3.2, objc2-security 0.3.2, objc2-uniform-type-identifiers 0.3.2, objc2-user-notifications 0.3.2, object 0.40.0, once_cell 1.21.4, option-operations 0.6.1, ordered-stream 0.2.0, parking 2.2.1, parking_lot 0.12.5, parking_lot_core 0.9.12, pathfinder_geometry 0.5.1, pathfinder_simd 0.5.7, pbkdf2 0.13.0, percent-encoding 2.3.2, pin-project 1.2.0, pin-project-lite 0.2.19, piper 0.2.5, png 0.18.1, polling 3.12.0, pollster 0.4.0, pollster 1.0.3, polycool 0.4.0, polyval 0.7.3, ppv-lite86 0.2.21, presser 0.3.1, proc-macro2 1.0.107, profiling 1.0.18, pxfm 0.2.2, qoi 0.4.1, quick-error 2.0.1, quote 1.0.47, rangemap 1.9.0, raw-window-handle 0.6.2, rayon 1.12.0, rayon-core 1.13.0, ref-cast 1.0.27, regex 1.13.2, regex-automata 0.4.19, regex-syntax 0.8.12, renderdoc-sys 1.1.0, resvg 0.49.0, roxmltree 0.21.3, rustc-demangle 0.1.28, rustc-hash 1.1.0, rustc-hash 2.1.4, rustix 1.1.6, rustls 0.23.49, rustls-pki-types 1.16.0, ryu 1.0.23, scoped-tls 1.0.1, scopeguard 1.2.0, secret-service 5.2.0, security-framework 3.7.0, security-framework-sys 2.17.0, self_cell 1.3.0, semver 1.0.28, serde 1.0.230, serde_bytes 0.11.19, serde_core 1.0.230, serde_json 1.0.157, serde_urlencoded 0.7.1, sha2 0.10.9, sha2 0.11.3, signal-hook-registry 1.4.9, similar 2.7.0, simplecss 0.2.2, siphasher 1.0.5, smallvec 1.16.6, smol 2.0.2, smol_str 0.3.7, socket2 0.6.7, spirv 0.4.0+sdk-1.4.341.0, stable_deref_trait 1.2.1, static_assertions 1.1.0, string_cache 0.8.9, svgtypes 0.16.2, swash 0.2.11, syn 3.0.10, sys-locale 0.3.2, target-features 0.1.6, tendril 0.4.3, thiserror 1.0.69, thiserror 2.0.21, tiny_http 0.12.0, tinyvec 1.13.3, triomphe 0.1.17, ttf-parser 0.25.1, typenum 1.20.1, unicode-bidi 0.3.18, unicode-id 0.3.7, unicode-ident 1.0.27, unicode-linebreak 0.1.5, unicode-script 0.5.9, unicode-segmentation 1.14.0, unicode-vo 0.1.0, unicode-width 0.2.3, universal-hash 0.6.1, ureq 3.6.0, ureq-proto 0.7.2, url 2.5.9, usvg 0.49.0, utf-8 0.7.6, utf8-zero 0.8.1, utf8_iter 1.1.0, utf_types 1.0.0, uuid 1.29.3, waker-fn 1.2.0, web-time 1.1.0, weezl 0.1.12, wgpu 31.0.1, wgpu-core 31.0.1, wgpu-core-deps-linux-android-bsd 31.0.1, wgpu-hal 31.0.1, wgpu-naga-bridge 31.0.1, wgpu-sync 31.0.1, wgpu-types 31.0.1, xkeysym 0.2.1, xml5ever 0.18.1, yazi 0.2.2, zbus-secret-service-keyring-store 1.0.1, zed-font-kit 0.3.0, zeno 0.3.3, zerocopy 0.8.66, zeroize 1.9.2, zune-core 0.5.4, zune-inflate 0.2.54, zune-jpeg 0.5.15
+Used by: accesskit 0.24.1, accesskit_atspi_common 0.19.1, accesskit_consumer 0.38.0, accesskit_macos 0.26.3, accesskit_unix 0.22.1, addr2line 0.27.1, aead 0.6.1, aes 0.9.4, aes-gcm 0.11.1, allocator-api2 0.2.22, anyhow 1.0.105, apple-native-keyring-store 1.0.3, arc-swap 1.9.5, arrayvec 0.7.9, ascii 1.1.0, async-broadcast 0.7.2, async-channel 2.5.0, async-executor 1.14.1, async-fs 2.3.0, async-io 2.7.0, async-lock 3.5.0, async-net 2.0.0, async-process 2.6.0, async-signal 0.2.15, async-task 4.8.0, atomic-waker 1.1.2, atomic_refcell 0.1.14, atspi 0.29.0, atspi-common 0.13.0, atspi-proxies 0.13.0, backtrace 0.3.77, base64 0.23.1, bit-set 0.11.1, bit-vec 0.10.2, bit_field 0.10.4, bitflags 1.3.2, bitflags 2.13.2, block-buffer 0.10.4, block-buffer 0.12.3, block-padding 0.4.2, block2 0.6.2, blocking 1.7.0, bstr 1.14.0, bytemuck 1.25.2, bzip2 0.6.1, cbc 0.2.1, cfg-if 1.0.5, chunked_transfer 1.5.0, cipher 0.5.2, cmov 0.5.4, codespan-reporting 0.13.1, concurrent-queue 2.5.0, const-oid 0.10.3, core-foundation 0.10.1, core-foundation-sys 0.8.7, core-graphics 0.24.0, core-graphics-types 0.2.0, core-text 21.0.0, cosmic-text 0.19.0, cpubits 0.1.1, cpufeatures 0.2.17, cpufeatures 0.3.2, crc32fast 1.5.6, crossbeam-deque 0.8.8, crossbeam-epoch 0.9.21, crossbeam-utils 0.8.23, crypto-common 0.1.7, crypto-common 0.2.2, ctor 1.0.15, ctr 0.10.1, ctutils 0.4.9, data-url 0.3.2, derive_builder 0.20.2, digest 0.10.7, digest 0.11.3, dispatch2 0.3.1, downcast-rs 1.2.1, dyn-clone 1.0.20, either 1.19.0, equivalent 1.0.3, errno 0.3.15, euclid 0.22.14, event-listener 5.4.2, event-listener-strategy 0.5.4, fastrand 2.5.0, fdeflate 0.3.7, flate2 1.1.11, float-ord 0.3.2, flume 0.12.0, foreign-types 0.5.0, foreign-types-shared 0.3.1, form_urlencoded 1.2.3, futf 0.1.5, futures 0.3.34, futures-channel 0.3.34, futures-core 0.3.34, futures-executor 0.3.34, futures-io 0.3.34, futures-lite 2.7.0, futures-sink 0.3.34, futures-task 0.3.34, futures-util 0.3.34, ghash 0.6.0, gif 0.14.2, gimli 0.34.1, glow 0.18.0, gpu-allocator 0.28.0, gstreamer 0.25.4, gstreamer-base 0.25.4, gstreamer-video 0.25.4, half 2.7.1, hash32 0.3.1, hashbrown 0.16.1, hashbrown 0.17.2, heapless 0.9.4, hex 0.4.3, hkdf 0.13.0, hmac 0.13.0, html5ever 0.27.0, http 1.6.0, httparse 1.10.1, httpdate 1.0.4, hybrid-array 0.4.16, idna 1.1.0, idna_adapter 1.2.2, image 0.25.10, image-webp 0.2.5, indexmap 2.15.0, inout 0.2.6, inventory 0.3.27, itertools 0.14.0, itertools 0.15.0, itoa 1.0.19, keyring 4.2.0, keyring-core 1.1.0, khronos-egl 6.0.0, kstring 2.0.5, kurbo 0.13.2, lazy_static 1.5.1, libc 0.2.191, linebender_resource_handle 0.1.1, link-section 0.19.5, linux-raw-sys 0.12.1, lock_api 0.4.14, log 0.4.35, mach2 0.6.0, macro_rules_attribute 0.2.3, markup5ever 0.12.1, markup5ever_rcdom 0.3.0, md-5 0.11.0, memmap2 0.9.12, minimal-lexical 0.2.1, miniz_oxide 0.8.9, miniz_oxide 0.9.1, moxcms 0.8.2, multiversion 0.8.1, naga 31.0.1, naga-types 31.0.1, notify-rust 4.19.0, notify-types 2.3.1, num 0.4.3, num-bigint 0.4.8, num-bigint-dig 0.9.1, num-complex 0.4.6, num-integer 0.1.47, num-iter 0.1.46, num-rational 0.4.2, num-traits 0.2.19, num_cpus 1.17.0, objc-sys 0.3.5, objc2 0.5.3, objc2 0.6.5, objc2-app-kit 0.2.2, objc2-app-kit 0.3.2, objc2-av-foundation 0.3.2, objc2-av-kit 0.3.2, objc2-avf-audio 0.3.2, objc2-cloud-kit 0.3.2, objc2-core-audio 0.3.2, objc2-core-audio-types 0.3.2, objc2-core-data 0.3.2, objc2-core-foundation 0.3.2, objc2-core-graphics 0.3.2, objc2-core-image 0.3.2, objc2-core-media 0.3.2, objc2-core-services 0.3.2, objc2-core-text 0.3.2, objc2-core-video 0.3.2, objc2-encode 4.1.0, objc2-foundation 0.2.2, objc2-foundation 0.3.2, objc2-image-io 0.3.2, objc2-media-player 0.3.2, objc2-media-toolbox 0.3.2, objc2-metal 0.3.2, objc2-quartz-core 0.3.2, objc2-security 0.3.2, objc2-uniform-type-identifiers 0.3.2, objc2-user-notifications 0.3.2, object 0.40.0, once_cell 1.21.4, option-operations 0.6.1, ordered-stream 0.2.0, parking 2.2.1, parking_lot 0.12.5, parking_lot_core 0.9.12, pathfinder_geometry 0.5.1, pathfinder_simd 0.5.7, pbkdf2 0.13.0, percent-encoding 2.3.2, pin-project 1.2.0, pin-project-lite 0.2.19, piper 0.2.5, png 0.18.1, polling 3.12.0, pollster 0.4.0, pollster 1.0.3, polycool 0.4.0, polyval 0.7.3, ppv-lite86 0.2.21, presser 0.3.1, proc-macro2 1.0.107, profiling 1.0.18, pxfm 0.2.2, qoi 0.4.1, quick-error 2.0.1, quote 1.0.47, rangemap 1.10.0, raw-window-handle 0.6.2, rayon 1.12.0, rayon-core 1.13.0, ref-cast 1.0.27, regex 1.13.2, regex-automata 0.4.19, regex-syntax 0.8.12, renderdoc-sys 1.1.0, resvg 0.49.0, roxmltree 0.21.3, rustc-demangle 0.1.28, rustc-hash 1.1.0, rustc-hash 2.1.5, rustix 1.1.6, rustls 0.23.49, rustls-pki-types 1.16.0, ryu 1.0.23, scoped-tls 1.0.1, scopeguard 1.2.0, secret-service 5.2.0, security-framework 3.7.0, security-framework-sys 2.17.0, self_cell 1.3.0, semver 1.0.28, serde 1.0.230, serde_bytes 0.11.19, serde_core 1.0.230, serde_json 1.0.157, serde_urlencoded 0.7.1, sha2 0.10.9, sha2 0.11.3, signal-hook-registry 1.4.9, similar 2.7.0, simplecss 0.2.2, siphasher 1.0.5, smallvec 1.16.7, smol 2.0.2, smol_str 0.3.7, spirv 0.4.0+sdk-1.4.341.0, stable_deref_trait 1.2.1, static_assertions 1.1.0, string_cache 0.8.9, svgtypes 0.16.2, swash 0.2.11, syn 3.0.10, sys-locale 0.3.2, target-features 0.1.6, tendril 0.4.3, thiserror 1.0.69, thiserror 2.0.21, tiny_http 0.12.0, tinyvec 1.13.3, triomphe 0.1.17, ttf-parser 0.25.1, typenum 1.20.1, unicode-bidi 0.3.18, unicode-id 0.3.7, unicode-ident 1.0.27, unicode-linebreak 0.1.5, unicode-script 0.5.9, unicode-segmentation 1.14.0, unicode-vo 0.1.0, unicode-width 0.2.3, universal-hash 0.6.1, ureq 3.6.0, ureq-proto 0.7.2, url 2.5.9, usvg 0.49.0, utf-8 0.7.6, utf8-zero 0.8.1, utf8_iter 1.1.0, utf_types 1.0.0, uuid 1.29.3, waker-fn 1.2.0, web-time 1.1.0, weezl 0.1.12, wgpu 31.0.1, wgpu-core 31.0.1, wgpu-core-deps-linux-android-bsd 31.0.1, wgpu-hal 31.0.1, wgpu-naga-bridge 31.0.1, wgpu-sync 31.0.1, wgpu-types 31.0.1, xkeysym 0.2.1, xml5ever 0.18.1, yazi 0.2.2, zbus-secret-service-keyring-store 1.0.1, zed-font-kit 0.3.0, zeno 0.3.3, zerocopy 0.8.66, zeroize 1.9.2, zune-core 0.5.5, zune-inflate 0.2.55, zune-jpeg 0.5.17
 ------------------------------------------------------------------------------
 Apache License
                         Version 2.0, January 2004
@@ -830,7 +829,7 @@ END OF TERMS AND CONDITIONS
 
 
 [2] APPENDIX: How to apply the Apache License to your work.
-Used by: addr2line 0.27.1, aead 0.6.1, aes 0.9.4, aes-gcm 0.11.1, arc-swap 1.9.5, arrayvec 0.7.9, async-channel 2.5.0, async-executor 1.14.1, async-fs 2.3.0, async-io 2.6.0, async-lock 3.5.0, async-net 2.0.0, async-process 2.6.0, async-signal 0.2.15, async-task 4.8.0, atomic-waker 1.1.2, atomic_refcell 0.1.14, atspi 0.29.0, atspi-common 0.13.0, atspi-proxies 0.13.0, backtrace 0.3.77, base64 0.23.1, bit-set 0.11.1, bit-vec 0.10.2, bitflags 1.3.2, bitflags 2.13.2, block-buffer 0.10.4, block-buffer 0.12.2, block-padding 0.4.2, blocking 1.7.0, bstr 1.14.0, bzip2 0.6.1, cbc 0.2.1, cfg-if 1.0.5, chunked_transfer 1.5.0, cipher 0.5.2, cmov 0.5.4, codespan-reporting 0.13.1, concurrent-queue 2.5.0, const-oid 0.10.3, core-foundation 0.10.1, core-foundation-sys 0.8.7, core-graphics 0.24.0, core-graphics-types 0.2.0, core-text 21.0.0, cpubits 0.1.1, cpufeatures 0.2.17, cpufeatures 0.3.2, crossbeam-deque 0.8.8, crossbeam-epoch 0.9.21, crossbeam-utils 0.8.23, crypto-common 0.1.7, crypto-common 0.2.2, ctr 0.10.1, ctutils 0.4.9, data-url 0.3.2, digest 0.10.7, digest 0.11.3, downcast-rs 1.2.1, either 1.19.0, equivalent 1.0.3, errno 0.3.15, euclid 0.22.14, event-listener 5.4.2, event-listener-strategy 0.5.4, fastrand 2.5.0, flate2 1.1.11, flume 0.12.0, form_urlencoded 1.2.3, futf 0.1.5, futures-lite 2.7.0, ghash 0.6.0, gif 0.14.2, gimli 0.34.1, glow 0.18.0, gstreamer 0.25.4, gstreamer-base 0.25.4, gstreamer-video 0.25.4, hash32 0.3.1, hashbrown 0.16.1, hashbrown 0.17.2, heapless 0.9.4, hkdf 0.13.0, hmac 0.13.0, html5ever 0.27.0, httparse 1.10.1, httpdate 1.0.3, hybrid-array 0.4.16, idna 1.1.0, idna_adapter 1.2.2, indexmap 2.15.0, inout 0.2.6, itertools 0.14.0, itertools 0.15.0, khronos-egl 6.0.0, kurbo 0.13.1, lazy_static 1.5.1, linux-raw-sys 0.12.1, lock_api 0.4.14, log 0.4.35, markup5ever 0.12.1, markup5ever_rcdom 0.3.0, md-5 0.11.0, minimal-lexical 0.2.1, multiversion 0.8.1, num 0.4.3, num-bigint 0.4.8, num-bigint-dig 0.9.1, num-complex 0.4.6, num-integer 0.1.47, num-iter 0.1.46, num-rational 0.4.2, num-traits 0.2.19, num_cpus 1.17.0, object 0.40.0, once_cell 1.21.4, option-operations 0.6.1, ordered-stream 0.2.0, parking 2.2.1, parking_lot 0.12.5, parking_lot_core 0.9.12, pathfinder_geometry 0.5.1, pathfinder_simd 0.5.7, pbkdf2 0.13.0, percent-encoding 2.3.2, piper 0.2.5, png 0.18.1, polling 3.12.0, pollster 0.4.0, pollster 1.0.3, polycool 0.4.0, polyval 0.7.3, presser 0.3.1, profiling 1.0.18, qoi 0.4.1, rayon 1.12.0, rayon-core 1.13.0, regex 1.13.2, regex-automata 0.4.19, regex-syntax 0.8.12, renderdoc-sys 1.1.0, roxmltree 0.21.3, rustc-demangle 0.1.28, rustc-hash 1.1.0, rustix 1.1.6, rustls 0.23.49, scoped-tls 1.0.1, scopeguard 1.2.0, secret-service 5.2.0, security-framework 3.7.0, security-framework-sys 2.17.0, self_cell 1.3.0, sha2 0.10.9, sha2 0.11.3, signal-hook-registry 1.4.9, similar 2.7.0, simplecss 0.2.2, siphasher 1.0.5, smallvec 1.16.6, smol 2.0.2, smol_str 0.3.7, socket2 0.6.7, spirv 0.4.0+sdk-1.4.341.0, stable_deref_trait 1.2.1, static_assertions 1.1.0, string_cache 0.8.9, svgtypes 0.16.2, swash 0.2.11, sys-locale 0.3.2, target-features 0.1.6, tendril 0.4.3, tiny_http 0.12.0, tinyvec 1.13.3, triomphe 0.1.17, ttf-parser 0.25.1, unicode-bidi 0.3.18, unicode-id 0.3.7, unicode-linebreak 0.1.5, unicode-segmentation 1.14.0, unicode-vo 0.1.0, unicode-width 0.2.3, universal-hash 0.6.1, ureq 3.6.0, ureq-proto 0.7.2, url 2.5.9, utf8_iter 1.1.0, utf_types 1.0.0, uuid 1.29.3, waker-fn 1.2.0, weezl 0.1.12, xml5ever 0.18.1, yazi 0.2.2, zed-font-kit 0.3.0, zeno 0.3.3, zeroize 1.9.2, zune-core 0.5.4, zune-inflate 0.2.54, zune-jpeg 0.5.15
+Used by: addr2line 0.27.1, aead 0.6.1, aes 0.9.4, aes-gcm 0.11.1, arc-swap 1.9.5, arrayvec 0.7.9, async-channel 2.5.0, async-executor 1.14.1, async-fs 2.3.0, async-io 2.7.0, async-lock 3.5.0, async-net 2.0.0, async-process 2.6.0, async-signal 0.2.15, async-task 4.8.0, atomic-waker 1.1.2, atomic_refcell 0.1.14, atspi 0.29.0, atspi-common 0.13.0, atspi-proxies 0.13.0, backtrace 0.3.77, base64 0.23.1, bit-set 0.11.1, bit-vec 0.10.2, bitflags 1.3.2, bitflags 2.13.2, block-buffer 0.10.4, block-buffer 0.12.3, block-padding 0.4.2, blocking 1.7.0, bstr 1.14.0, bzip2 0.6.1, cbc 0.2.1, cfg-if 1.0.5, chunked_transfer 1.5.0, cipher 0.5.2, cmov 0.5.4, codespan-reporting 0.13.1, concurrent-queue 2.5.0, const-oid 0.10.3, core-foundation 0.10.1, core-foundation-sys 0.8.7, core-graphics 0.24.0, core-graphics-types 0.2.0, core-text 21.0.0, cpubits 0.1.1, cpufeatures 0.2.17, cpufeatures 0.3.2, crossbeam-deque 0.8.8, crossbeam-epoch 0.9.21, crossbeam-utils 0.8.23, crypto-common 0.1.7, crypto-common 0.2.2, ctr 0.10.1, ctutils 0.4.9, data-url 0.3.2, digest 0.10.7, digest 0.11.3, downcast-rs 1.2.1, either 1.19.0, equivalent 1.0.3, errno 0.3.15, euclid 0.22.14, event-listener 5.4.2, event-listener-strategy 0.5.4, fastrand 2.5.0, flate2 1.1.11, flume 0.12.0, form_urlencoded 1.2.3, futf 0.1.5, futures-lite 2.7.0, ghash 0.6.0, gif 0.14.2, gimli 0.34.1, glow 0.18.0, gstreamer 0.25.4, gstreamer-base 0.25.4, gstreamer-video 0.25.4, hash32 0.3.1, hashbrown 0.16.1, hashbrown 0.17.2, heapless 0.9.4, hkdf 0.13.0, hmac 0.13.0, html5ever 0.27.0, httparse 1.10.1, httpdate 1.0.4, hybrid-array 0.4.16, idna 1.1.0, idna_adapter 1.2.2, indexmap 2.15.0, inout 0.2.6, itertools 0.14.0, itertools 0.15.0, khronos-egl 6.0.0, kurbo 0.13.2, lazy_static 1.5.1, linux-raw-sys 0.12.1, lock_api 0.4.14, log 0.4.35, markup5ever 0.12.1, markup5ever_rcdom 0.3.0, md-5 0.11.0, minimal-lexical 0.2.1, multiversion 0.8.1, num 0.4.3, num-bigint 0.4.8, num-bigint-dig 0.9.1, num-complex 0.4.6, num-integer 0.1.47, num-iter 0.1.46, num-rational 0.4.2, num-traits 0.2.19, num_cpus 1.17.0, object 0.40.0, once_cell 1.21.4, option-operations 0.6.1, ordered-stream 0.2.0, parking 2.2.1, parking_lot 0.12.5, parking_lot_core 0.9.12, pathfinder_geometry 0.5.1, pathfinder_simd 0.5.7, pbkdf2 0.13.0, percent-encoding 2.3.2, piper 0.2.5, png 0.18.1, polling 3.12.0, pollster 0.4.0, pollster 1.0.3, polycool 0.4.0, polyval 0.7.3, presser 0.3.1, profiling 1.0.18, qoi 0.4.1, rayon 1.12.0, rayon-core 1.13.0, regex 1.13.2, regex-automata 0.4.19, regex-syntax 0.8.12, renderdoc-sys 1.1.0, roxmltree 0.21.3, rustc-demangle 0.1.28, rustc-hash 1.1.0, rustix 1.1.6, rustls 0.23.49, scoped-tls 1.0.1, scopeguard 1.2.0, secret-service 5.2.0, security-framework 3.7.0, security-framework-sys 2.17.0, self_cell 1.3.0, sha2 0.10.9, sha2 0.11.3, signal-hook-registry 1.4.9, similar 2.7.0, simplecss 0.2.2, siphasher 1.0.5, smallvec 1.16.7, smol 2.0.2, smol_str 0.3.7, spirv 0.4.0+sdk-1.4.341.0, stable_deref_trait 1.2.1, static_assertions 1.1.0, string_cache 0.8.9, svgtypes 0.16.2, swash 0.2.11, sys-locale 0.3.2, target-features 0.1.6, tendril 0.4.3, tiny_http 0.12.0, tinyvec 1.13.3, triomphe 0.1.17, ttf-parser 0.25.1, unicode-bidi 0.3.18, unicode-id 0.3.7, unicode-linebreak 0.1.5, unicode-segmentation 1.14.0, unicode-vo 0.1.0, unicode-width 0.2.3, universal-hash 0.6.1, ureq 3.6.0, ureq-proto 0.7.2, url 2.5.9, utf8_iter 1.1.0, utf_types 1.0.0, uuid 1.29.3, waker-fn 1.2.0, weezl 0.1.12, xml5ever 0.18.1, yazi 0.2.2, zed-font-kit 0.3.0, zeno 0.3.3, zeroize 1.9.2, zune-core 0.5.5, zune-inflate 0.2.55, zune-jpeg 0.5.17
 ------------------------------------------------------------------------------
 APPENDIX: How to apply the Apache License to your work.
 
@@ -859,7 +858,7 @@ limitations under the License.
 
 
 [3] MIT licence
-Used by: accesskit 0.24.1, accesskit_atspi_common 0.19.1, accesskit_consumer 0.38.0, accesskit_macos 0.26.3, accesskit_unix 0.22.1, adler2 2.0.1, allocator-api2 0.2.22, anyhow 1.0.105, async-channel 2.5.0, async-executor 1.14.1, async-fs 2.3.0, async-io 2.6.0, async-lock 3.5.0, async-net 2.0.0, async-process 2.6.0, async-signal 0.2.15, async-task 4.8.0, atomic-waker 1.1.2, blocking 1.7.0, concurrent-queue 2.5.0, ctor 1.0.14, dyn-clone 1.0.20, endi 1.1.1, event-listener 5.4.2, event-listener-strategy 0.5.4, fastrand 2.5.0, flume 0.12.0, futures-lite 2.7.0, gio-sys 0.22.11, glib 0.22.11, glib-sys 0.22.11, glow 0.18.0, gobject-sys 0.22.9, gstreamer 0.25.4, gstreamer-base 0.25.4, gstreamer-base-sys 0.25.4, gstreamer-sys 0.25.4, gstreamer-video 0.25.4, gstreamer-video-sys 0.25.4, inventory 0.3.25, itoa 1.0.19, khronos-egl 6.0.0, lazy_static 1.5.1, link-section 0.19.4, linux-raw-sys 0.12.1, minimal-lexical 0.2.1, once_cell 1.21.4, option-operations 0.6.1, ordered-stream 0.2.0, parking 2.2.1, pin-project 1.2.0, pin-project-lite 0.2.19, piper 0.2.5, polling 3.12.0, proc-macro2 1.0.107, quote 1.0.47, ref-cast 1.0.27, rustc-hash 1.1.0, rustc-hash 2.1.4, rustix 1.1.6, seahash 4.1.0, semver 1.0.28, serde 1.0.230, serde_bytes 0.11.19, serde_core 1.0.230, serde_json 1.0.157, siphasher 1.0.5, smol 2.0.2, smol_str 0.3.7, syn 3.0.10, thiserror 1.0.69, thiserror 2.0.21, tinyvec 1.13.3, unicode-ident 1.0.27, utf-8 0.7.6, utf8-zero 0.8.1, waker-fn 1.2.0, winnow 1.0.5, zbus-lockstep 0.5.2, zed-font-kit 0.3.0, zmij 1.0.23, zvariant_utils 4.2.0
+Used by: accesskit 0.24.1, accesskit_atspi_common 0.19.1, accesskit_consumer 0.38.0, accesskit_macos 0.26.3, accesskit_unix 0.22.1, adler2 2.0.1, allocator-api2 0.2.22, anyhow 1.0.105, async-channel 2.5.0, async-executor 1.14.1, async-fs 2.3.0, async-io 2.7.0, async-lock 3.5.0, async-net 2.0.0, async-process 2.6.0, async-signal 0.2.15, async-task 4.8.0, atomic-waker 1.1.2, blocking 1.7.0, concurrent-queue 2.5.0, ctor 1.0.15, dyn-clone 1.0.20, endi 1.1.1, event-listener 5.4.2, event-listener-strategy 0.5.4, fastrand 2.5.0, flume 0.12.0, futures-lite 2.7.0, gio-sys 0.22.11, glib 0.22.11, glib-sys 0.22.11, glow 0.18.0, gobject-sys 0.22.9, gstreamer 0.25.4, gstreamer-base 0.25.4, gstreamer-base-sys 0.25.4, gstreamer-sys 0.25.4, gstreamer-video 0.25.4, gstreamer-video-sys 0.25.4, inventory 0.3.27, itoa 1.0.19, khronos-egl 6.0.0, lazy_static 1.5.1, link-section 0.19.5, linux-raw-sys 0.12.1, minimal-lexical 0.2.1, once_cell 1.21.4, option-operations 0.6.1, ordered-stream 0.2.0, parking 2.2.1, pin-project 1.2.0, pin-project-lite 0.2.19, piper 0.2.5, polling 3.12.0, proc-macro2 1.0.107, quote 1.0.47, ref-cast 1.0.27, rustc-hash 1.1.0, rustc-hash 2.1.5, rustix 1.1.6, seahash 4.1.0, semver 1.0.28, serde 1.0.230, serde_bytes 0.11.19, serde_core 1.0.230, serde_json 1.0.157, siphasher 1.0.5, smol 2.0.2, smol_str 0.3.7, syn 3.0.10, thiserror 1.0.69, thiserror 2.0.21, tinyvec 1.13.3, unicode-ident 1.0.27, utf-8 0.7.6, utf8-zero 0.8.1, waker-fn 1.2.0, winnow 1.0.5, zbus-lockstep 0.5.2, zed-font-kit 0.3.0, zmij 1.0.23, zvariant_utils 4.2.0
 ------------------------------------------------------------------------------
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -1061,7 +1060,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 [10] APPENDIX: How to apply the Apache License to your work.
-Used by: bit_field 0.10.4, crc32fast 1.5.6, ctor 1.0.14, derive_builder 0.20.2, float-ord 0.3.2, foreign-types 0.5.0, foreign-types-shared 0.3.1, hex 0.4.3, kstring 2.0.5, link-section 0.19.4, notify-rust 4.19.0, quick-error 2.0.1
+Used by: bit_field 0.10.4, crc32fast 1.5.6, ctor 1.0.15, derive_builder 0.20.2, float-ord 0.3.2, foreign-types 0.5.0, foreign-types-shared 0.3.1, hex 0.4.3, kstring 2.0.5, link-section 0.19.5, notify-rust 4.19.0, quick-error 2.0.1
 ------------------------------------------------------------------------------
 APPENDIX: How to apply the Apache License to your work.
 
@@ -1828,7 +1827,7 @@ GStreamer library.
 
 
 [25] MIT licence
-Used by: zbus 5.19.0, zbus 6.6.0, zbus_names 4.3.5, zbus_utils 6.2.0, zbus_xml 5.2.1, zvariant 5.15.1
+Used by: zbus 5.19.0, zbus 6.7.0, zbus_names 4.3.5, zbus_utils 6.2.0, zbus_xml 5.2.1, zvariant 5.15.1
 ------------------------------------------------------------------------------
 Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
 
@@ -1886,37 +1885,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 
-[27] MIT licence
-Used by: backtrace 0.3.77, cfg-if 1.0.5, rustc-demangle 0.1.28, scoped-tls 1.0.1, socket2 0.6.7
-------------------------------------------------------------------------------
-Copyright (c) 2014 Alex Crichton
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-
-
-[28] Copyright 2019 Fontations Developers
+[27] Copyright 2019 Fontations Developers
 Used by: font-types 0.12.7, read-fonts 0.41.0, read-fonts 0.47.0, skrifa 0.44.0, skrifa 0.50.0
 ------------------------------------------------------------------------------
 Copyright 2019 Fontations Developers
@@ -1934,7 +1903,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 
-[29] MIT licence
+[28] MIT licence
 Used by: font-types 0.12.7, read-fonts 0.41.0, read-fonts 0.47.0, skrifa 0.44.0, skrifa 0.50.0
 ------------------------------------------------------------------------------
 Copyright (c) 2019 Fontations Developers
@@ -1964,7 +1933,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 
-[30] MIT licence
+[29] MIT licence
 Used by: gimli 0.34.1, unicode-bidi 0.3.18, unicode-id 0.3.7, unicode-segmentation 1.14.0, unicode-width 0.2.3
 ------------------------------------------------------------------------------
 Copyright (c) 2015 The Rust Project Developers
@@ -1994,7 +1963,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 
-[31] APPENDIX: How to apply the Apache License to your work.
+[30] APPENDIX: How to apply the Apache License to your work.
 Used by: apple-native-keyring-store 1.0.3, keyring 4.2.0, keyring-core 1.1.0, zbus-secret-service-keyring-store 1.0.1
 ------------------------------------------------------------------------------
 APPENDIX: How to apply the Apache License to your work.
@@ -2023,10 +1992,40 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 
-[32] MIT licence
+[31] MIT licence
 Used by: apple-native-keyring-store 1.0.3, keyring 4.2.0, keyring-core 1.1.0, zbus-secret-service-keyring-store 1.0.1
 ------------------------------------------------------------------------------
 Copyright (c) 2016 keyring Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+
+[32] MIT licence
+Used by: backtrace 0.3.77, cfg-if 1.0.5, rustc-demangle 0.1.28, scoped-tls 1.0.1
+------------------------------------------------------------------------------
+Copyright (c) 2014 Alex Crichton
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -2866,7 +2865,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 [51] zlib licence
-Used by: zune-core 0.5.4, zune-inflate 0.2.54, zune-jpeg 0.5.15
+Used by: zune-core 0.5.5, zune-inflate 0.2.55, zune-jpeg 0.5.17
 ------------------------------------------------------------------------------
 zlib License
 
@@ -2890,7 +2889,7 @@ freely, subject to the following restrictions:
 
 
 [52] MIT licence
-Used by: zune-core 0.5.4, zune-inflate 0.2.54, zune-jpeg 0.5.15
+Used by: zune-core 0.5.5, zune-inflate 0.2.55, zune-jpeg 0.5.17
 ------------------------------------------------------------------------------
 MIT License
 
@@ -3051,7 +3050,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 [57] MIT licence
-Used by: block-buffer 0.12.2, block-padding 0.4.2
+Used by: block-buffer 0.12.3, block-padding 0.4.2
 ------------------------------------------------------------------------------
 Copyright (c) 2018-2025 The RustCrypto Project Developers
 
@@ -3423,7 +3422,7 @@ SOFTWARE.
 
 
 [71] MIT licence
-Used by: kurbo 0.13.1, polycool 0.4.0
+Used by: kurbo 0.13.2, polycool 0.4.0
 ------------------------------------------------------------------------------
 Copyright (c) 2018 Raph Levien
 
@@ -3979,7 +3978,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
 [91] MIT licence
-Used by: tracing 0.1.44, tracing-core 0.1.37
+Used by: tracing 0.1.45, tracing-core 0.1.37
 ------------------------------------------------------------------------------
 Copyright (c) 2019 Tokio Contributors
 
@@ -7068,7 +7067,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 [175] MIT licence
-Used by: httpdate 1.0.3
+Used by: httpdate 1.0.4
 ------------------------------------------------------------------------------
 Copyright (c) 2016 Pyfisch
 
@@ -7290,7 +7289,7 @@ USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
 [183] BSD-style licence
-Used by: libbz2-rs-sys 0.2.7
+Used by: libbz2-rs-sys 0.2.8
 ------------------------------------------------------------------------------
 --------------------------------------------------------------------------
 
@@ -8151,7 +8150,7 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 
 [206] CC0 1.0
-Used by: notify 9.0.0
+Used by: notify 9.0.1
 ------------------------------------------------------------------------------
 Creative Commons CC0 1.0 Universal
 
@@ -9137,7 +9136,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 [229] MIT licence
-Used by: rangemap 1.9.0
+Used by: rangemap 1.10.0
 ------------------------------------------------------------------------------
 Copyright 2019 Jeffrey Parsons
 
@@ -9149,7 +9148,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 
 [230] Copyright 2019-2022 Jeff Parsons, and [contributors](https://github.co
-Used by: rangemap 1.9.0
+Used by: rangemap 1.10.0
 ------------------------------------------------------------------------------
 Copyright 2019-2022 Jeff Parsons, and [contributors](https://github.com/jeffparsons/rangemap/contributors)
 
@@ -10251,7 +10250,7 @@ the following restrictions:
 
 
 [257] MIT licence
-Used by: smallvec 1.16.6
+Used by: smallvec 1.16.7
 ------------------------------------------------------------------------------
 Copyright (c) 2018 The Servo Project Developers
 

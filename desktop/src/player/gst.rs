@@ -175,6 +175,10 @@ pub struct GstPlayer {
     buffering_paused: bool,
     /// The source is live in GStreamer's sense (NO_PREROLL; an HLS stream is not): buffering is not paused for
     is_live: bool,
+    /// Sound off (a preview clip). Said again each time the pipeline reaches Playing: playbin3's mute is the
+    /// PulseAudio/PipeWire stream's mute, which the sound server remembers per app (module-stream-restore), so a
+    /// muted preview would otherwise start every later stream of Kanal muted
+    muted: bool,
 }
 
 impl GstPlayer {
@@ -205,6 +209,7 @@ impl GstPlayer {
             target_playing: false,
             buffering_paused: false,
             is_live: false,
+            muted: false,
         })
     }
 
@@ -266,6 +271,8 @@ impl Player for GstPlayer {
     fn load(&mut self, url: &str) -> Result<(), String> {
         self.stop();
         let (pipeline, sink) = self.make_pipeline(url)?;
+        self.muted = false;
+        pipeline.set_property("mute", false);
         // The render rectangle's position (see `Holder::commit`)
         self.holder.commit();
         let started = pipeline.set_state(gst::State::Playing).map_err(|e| format!("cannot play: {e}"))?;
@@ -360,7 +367,11 @@ impl Player for GstPlayer {
                     }
                 }
                 MessageView::StateChanged(s) if msg.src() == Some(pipeline.upcast_ref::<gst::Object>()) => match s.current() {
-                    gst::State::Playing => self.state = PlayState::Playing,
+                    gst::State::Playing => {
+                        self.state = PlayState::Playing;
+                        // The stream exists now: this overrides the mute the sound server restored for it
+                        pipeline.set_property("mute", self.muted);
+                    }
                     // Paused for buffering is buffering, not the user's pause
                     gst::State::Paused if self.state == PlayState::Playing && !self.buffering_paused => self.state = PlayState::Paused,
                     _ => {}
@@ -388,7 +399,8 @@ impl Player for GstPlayer {
     }
 
     fn set_muted(&mut self, on: bool) {
-        // Each load makes a new playbin3, which starts with sound
+        // Each load starts with sound (`load`)
+        self.muted = on;
         if let Some(p) = &self.pipeline {
             p.set_property("mute", on);
         }

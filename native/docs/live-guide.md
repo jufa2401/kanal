@@ -130,6 +130,23 @@ Files: `views/livehub.rs` (shared data + stream), `views/live.rs` (Live section)
   a stall), `noteZap` timing (`zap DR1: 1234 ms (n, median)` in the log, `Tuner.perf`), hide/unhide (`lifecycle.rs`, docs/lifecycle-keys.md).
   Not ported: the key-help place names.
 
+## Live accessibility streams (checked live 2026-12-19, anonymous)
+
+The channel list (`/liste/drs-kanaler-x37bp`) and DRTV Ekstra (`/kanal/drtv-ekstra_192100`) carry three stream fields in each
+channel's `customFields`: `hlsURL` (the normal stream), `hlsWithSubtitlesURL` (Danish subtitles for everything) and `hlsSynURL`
+(synstolkning, with the subtitles read aloud). Each address was fetched with curl (HTTP 200); DR's `na` means none:
+
+| Channel | normal | Undertekster | Synstolkning |
+|---|---|---|---|
+| DR1, DR2 | 200 | 200 | 200 |
+| DR Ramasjang, DRTV, DRTV Ekstra | 200 | 200 | none |
+
+The live player's menu already offers exactly what DR provides (`player::menu_entries`: the Undertekster group lists "Kun
+fremmedsprog" and, with `hlsWithSubtitlesURL`, "Alle (dansk)"; the Tilgængelighed group lists "Fra" and, with `hlsSynURL`, "Oplæste undertekster og synstolkning";
+the plain stream is the default). A choice is saved at once as the same wishes Indstillinger has (`playstate::change_wishes`,
+store keys `subtitles`, `access`, `choiceLatest`), so it is the default of every later zap and of the next start; where both
+streams are wished, the one chosen last plays (`variant_for`). The wishes are shared with the on-demand player on purpose.
+
 ## Left for later phases
 Done in the merge (0.6.0): `livePage` (Indstillinger › Live-siden makes the "live" section the channel list or the guide,
 `App::section`; the Guide section is always the guide), the wishes' persistence (`playstate::live_wishes()` is the one mapping),

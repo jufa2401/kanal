@@ -17,6 +17,8 @@ use crate::ui::Images;
 
 /// What a button of the panel does
 #[derive(Debug, Clone, PartialEq)]
+// Returned once per button press: boxing the tile's item would touch every match
+#[allow(clippy::large_enum_variant)]
 pub enum PanelAct {
     /// A tile's panel (Åbn, Afspil, Åbn programside, Tilføj til / Fjern fra Min liste)
     Hold(HoldAction),
@@ -52,6 +54,8 @@ pub fn into_action(a: PanelAct) -> Action {
 
 /// What a key did to the panel
 #[derive(Debug, PartialEq)]
+// Returned once per key press: boxing the action would touch every match
+#[allow(clippy::large_enum_variant)]
 pub enum PanelKey {
     Used,
     Closed,

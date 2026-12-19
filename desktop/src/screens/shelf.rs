@@ -27,6 +27,8 @@ pub enum Zone {
 }
 
 #[derive(Debug, PartialEq)]
+// Returned once per key press: boxing the item would touch every match
+#[allow(clippy::large_enum_variant)]
 pub enum ShelfKey {
     Used,
     Play(Item),

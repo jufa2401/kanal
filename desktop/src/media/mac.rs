@@ -19,12 +19,15 @@ use objc2_media_player::{
 
 use super::{NowPlaying, Remote, SKIP_S};
 
+/// The artwork made from a picture: its address and length, and the artwork
+type Artwork = ((usize, usize), Retained<MPMediaItemArtwork>);
+
 pub struct MacMedia {
     commands: Retained<MPRemoteCommandCenter>,
     /// The handlers' targets (kept: removing them would end the commands)
     _targets: Vec<Retained<AnyObject>>,
     /// The artwork made from the last picture's bytes (address and length), reused while it is the same
-    artwork: RefCell<Option<((usize, usize), Retained<MPMediaItemArtwork>)>>,
+    artwork: RefCell<Option<Artwork>>,
 }
 
 /// The skip command's interval from its event (the preferred interval when the event has none)

@@ -76,10 +76,13 @@ pub fn free_released(window: &mut Window, cx: &mut App) {
     }
 }
 
+/// A finished download: the address and the bytes or the failure
+type Download = (String, Result<Vec<u8>, String>);
+
 /// Artwork, downloaded by a few worker threads (GPUI's own HTTP client is a no-op unless the app sets one)
 pub struct Images {
     jobs: mpsc::Sender<String>,
-    done: Arc<Mutex<Vec<(String, Result<Vec<u8>, String>)>>>,
+    done: Arc<Mutex<Vec<Download>>>,
     map: HashMap<String, (Arc<Image>, u64)>,
     requested: HashSet<String>,
     /// Pictures whose download failed: how often, and when they may be asked for again (None: given up)

@@ -132,13 +132,16 @@ fn nav_key(key: Key) -> Option<LiveKey> {
     })
 }
 
+/// A channel's guide being fetched: the channel id and its programmes
+type GuideAsk = Pending<(String, Arc<Vec<Programme>>)>;
+
 /// The list's own model is core's `LiveNav` (focus, the 150 ms preview debounce, "MERE", the shelf of earlier and
 /// coming programmes); this draws it and performs what it asks for
 pub struct LiveScreen {
     nav: LiveNav,
     scroll: ScrollHandle,
     /// The guides asked for (the shelf's programmes), by channel
-    guides: Vec<(String, Pending<(String, Arc<Vec<Programme>>)>)>,
+    guides: Vec<(String, GuideAsk)>,
     /// The channel in the box and whether its picture runs
     previewing: Option<usize>,
     video_state: PlayState,

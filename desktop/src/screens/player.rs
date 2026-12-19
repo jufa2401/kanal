@@ -1683,8 +1683,11 @@ mod tests {
         fn stop(&mut self) {}
     }
 
+    /// The player's seeks logged: where it was and what it was asked
+    type SeekCalls = Rc<RefCell<Vec<(f64, Seek)>>>;
+
     /// A screen playing at 100 s of 3000 s, its player, and what that player was asked
-    fn playing() -> (VodScreen, Video, Rc<RefCell<Vec<(f64, Seek)>>>) {
+    fn playing() -> (VodScreen, Video, SeekCalls) {
         let log = Rc::new(RefCell::new(Vec::new()));
         let video = Video { player: Some(Box::new(SeekLog(log.clone()))), url: Some("https://x/master.m3u8".into()) };
         let mut s = VodScreen::new(Item { id: "1".into(), title: "Afsnit 1".into(), ..Default::default() }, Vec::new(), None);

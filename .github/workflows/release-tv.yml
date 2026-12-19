@@ -52,7 +52,7 @@ jobs:
           workspaces: native -> target/dist
           key: tv-dist
 
-      - name: Build (distribution: no H.264 decoder; the LG CX has glibc 2.28)
+      - name: Build the distribution binary (no H.264 decoder, glibc 2.28 for the LG CX)
         run: cargo zigbuild --release --locked --target armv7-unknown-linux-gnueabi.2.28 --no-default-features --features sdl3 --target-dir target/dist
 
       - name: Package the IPK

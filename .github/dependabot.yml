@@ -1,0 +1,11 @@
+# Keeps the workflows' actions on their newest release: a pull request when one moves to a new major version (the
+# workflows name major tags such as v7, which follow every release within it)
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]

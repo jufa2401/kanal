@@ -44,6 +44,7 @@ jobs:
         with:
           workspaces: desktop -> target
           key: windows-dist
+          cache-on-failure: true
 
       - name: Cache the GStreamer installer
         id: gst-cache
@@ -119,6 +120,16 @@ jobs:
           & "$env:GSTREAMER_ROOT\bin\gst-inspect-1.0.exe" --exists playbin3; if ($LASTEXITCODE -ne 0) { throw 'playbin3 missing from the package' }
           & "$env:GSTREAMER_ROOT\bin\gst-inspect-1.0.exe" --exists hlsdemux2; if ($LASTEXITCODE -ne 0) { throw 'hlsdemux2 missing from the package' }
           $global:LASTEXITCODE = 0
+
+      - name: kanal.exe starts from the package alone
+        # With only Windows' own folders on PATH, so every DLL it links must come from the zip (a missing one: exit
+        # 0xC0000135). --help returns before any window; stdout is redirected, as the release build has no console.
+        run: |
+          $pkg = (Get-ChildItem dist -Directory | Select-Object -First 1).FullName
+          $env:PATH = "$env:SystemRoot\system32;$env:SystemRoot"
+          $p = Start-Process -FilePath "$pkg\kanal.exe" -ArgumentList '--help' -RedirectStandardOutput "$env:RUNNER_TEMP\help.txt" -RedirectStandardError "$env:RUNNER_TEMP\help-err.txt" -Wait -PassThru -NoNewWindow
+          Get-Content "$env:RUNNER_TEMP\help.txt", "$env:RUNNER_TEMP\help-err.txt"
+          if ($p.ExitCode -ne 0) { throw ("kanal.exe --help exit code 0x{0:X8}" -f $p.ExitCode) }
 
       - uses: actions/upload-artifact@v7
         with:

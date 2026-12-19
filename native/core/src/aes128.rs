@@ -7,7 +7,7 @@ use cbc::cipher::{BlockModeDecrypt, KeyIvInit, block_padding::Pkcs7};
 
 /// AES-128-CBC with PKCS7 padding, in place: the plain bytes
 pub fn decrypt(key: &[u8; 16], iv: &[u8; 16], mut data: Vec<u8>) -> Result<Vec<u8>, String> {
-    if data.is_empty() || data.len() % 16 != 0 {
+    if data.is_empty() || !data.len().is_multiple_of(16) {
         return Err(format!("encrypted length {} is not a multiple of 16", data.len()));
     }
     let plain = cbc::Decryptor::<Aes128>::new(key.into(), iv.into())

@@ -213,8 +213,8 @@ pub fn prepare_start(http: &dyn Http, session: &dyn Session, cache: &PlaybackCac
         return false;
     };
     let mut hls = None;
-    if let Ok(choice) = playback::choose(&pb, wishes) {
-        if let Some(s) = choice.streams.first().filter(|s| s.kind == StreamKind::Hls) {
+    if let Ok(choice) = playback::choose(&pb, wishes)
+        && let Some(s) = choice.streams.first().filter(|s| s.kind == StreamKind::Hls) {
             if !store.is_current(ticket) {
                 return false;
             }
@@ -225,7 +225,6 @@ pub fn prepare_start(http: &dyn Http, session: &dyn Session, cache: &PlaybackCac
                 hls = Some((s.url.clone(), height, check));
             }
         }
-    }
     store.finish(ticket, hls)
 }
 

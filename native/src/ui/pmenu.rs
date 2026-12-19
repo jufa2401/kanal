@@ -102,11 +102,10 @@ impl<T: Copy + PartialEq> PlayerMenu<T> {
     /// use now (None: leave that line as it is)
     pub fn set_chosen(&mut self, f: impl Fn(T) -> Option<bool>) {
         for e in &mut self.entries {
-            if let Entry::Item { chosen, id, .. } = e {
-                if let Some(c) = f(*id) {
+            if let Entry::Item { chosen, id, .. } = e
+                && let Some(c) = f(*id) {
                     *chosen = c;
                 }
-            }
         }
     }
 

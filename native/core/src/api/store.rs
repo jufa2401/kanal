@@ -1033,7 +1033,7 @@ mod tests {
         assert_eq!(pick_data_dir(&[bad.clone(), good.clone()]), good);
         assert!(good.is_dir());
         // None works: the last candidate
-        assert_eq!(pick_data_dir(&[bad.clone()]), bad);
+        assert_eq!(pick_data_dir(std::slice::from_ref(&bad)), bad);
     }
 
     #[test]

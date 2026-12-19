@@ -253,11 +253,10 @@ impl View for LivePlayerView {
             ctx.gfx.text(F_TEXT, "Henter kanaler…", PAD, 180, white(0.8));
             return;
         }
-        if self.osd.shown() {
-            if let Some(c) = self.content(ctx) {
+        if self.osd.shown()
+            && let Some(c) = self.content(ctx) {
                 osd::draw(ctx, &c);
             }
-        }
         self.menu.draw(ctx);
     }
 

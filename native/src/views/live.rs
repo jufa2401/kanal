@@ -325,11 +325,10 @@ impl LiveView {
         let f = scaled(frame, 1.0 + (FOCUS_SCALE - 1.0) * focus);
         let radius = (TILE_RADIUS as f32 * (1.0 + 0.1 * focus)).round() as i32;
         ctx.gfx.round_fill(f, radius, crate::ui::gfx::faded(TILE_BG, alpha));
-        if load_image {
-            if let Some((tex, fade)) = ctx.images.get(&tile_image_url(&p.image, 162, 91)) {
+        if load_image
+            && let Some((tex, fade)) = ctx.images.get(&tile_image_url(&p.image, 162, 91)) {
                 ctx.gfx.image(tex, f, fade * alpha);
             }
-        }
         ctx.gfx.round_corners(f, radius, BG);
         if focus > 0.0 {
             ctx.gfx.round_ring(grown(f, RING), radius + RING, RING, white(0.9 * focus * alpha));

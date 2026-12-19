@@ -38,14 +38,13 @@ pub fn kept_for(page: &mut Page, kept: &Kept) -> Vec<Option<Vec<Item>>> {
                 return None;
             }
             for (j, had) in kept.page.rows.iter().enumerate() {
-                if had.id == row.id && had.kind == row.kind {
-                    if let Some(items) = kept.items.get(j).cloned().flatten() {
+                if had.id == row.id && had.kind == row.kind
+                    && let Some(items) = kept.items.get(j).cloned().flatten() {
                         if row.size == 0 {
                             row.size = had.size;
                         }
                         return Some(items);
                     }
-                }
             }
             None
         })

@@ -71,7 +71,7 @@ impl Frame {
         out.extend_from_slice(&[0x13, 0x0b, 0, 0, 0x13, 0x0b, 0, 0]); // 72 dpi
         out.extend_from_slice(&[0; 8]);
         for y in 0..h {
-            for px in self.rgba[y * w * 4..(y + 1) * w * 4].chunks_exact(4) {
+            for px in self.rgba[y * w * 4..(y + 1) * w * 4].as_chunks::<4>().0 {
                 out.extend_from_slice(&[px[2], px[1], px[0]]);
             }
             out.resize(out.len() + (row - w * 3), 0);
@@ -90,7 +90,7 @@ pub fn i420_to_rgba(y: &[u8], u: &[u8], v: &[u8], w: usize, h: usize, ys: usize,
     for row in 0..h {
         let (yr, cr) = (&y[row * ys..row * ys + w], row / 2 * uvs);
         let o = &mut out[row * w * 4..(row + 1) * w * 4];
-        for (col, px) in o.chunks_exact_mut(4).enumerate() {
+        for (col, px) in o.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             let c = 298 * (yr[col] as i32 - 16) + 128;
             let (d, e) = (u[cr + col / 2] as i32 - 128, v[cr + col / 2] as i32 - 128);
             px[0] = clip(c + 459 * e);
@@ -255,11 +255,10 @@ impl Preview {
         self.want = at(seconds);
         self.ahead = ahead.iter().filter_map(|&s| at(s)).filter(|&i| Some(i) != self.want).collect();
         self.ahead.dedup();
-        if let Some(i) = self.want {
-            if let Some(f) = self.cached(i) {
+        if let Some(i) = self.want
+            && let Some(f) = self.cached(i) {
                 self.shown = Some(f);
             }
-        }
         self.kick(jobs, now);
     }
 
@@ -411,7 +410,7 @@ mod tests {
 
     #[test]
     fn bmp_has_the_header_and_rows_padded() {
-        let f = Frame { index: 0, start: 0.0, width: 3, height: 2, rgba: vec![10, 20, 30, 255].repeat(6) };
+        let f = Frame { index: 0, start: 0.0, width: 3, height: 2, rgba: [10, 20, 30, 255].repeat(6) };
         let b = f.to_bmp();
         assert_eq!(&b[..2], b"BM");
         // 3 px x 3 bytes = 9, padded to 12 per row

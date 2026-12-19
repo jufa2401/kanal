@@ -140,11 +140,9 @@ impl RefreshMatch {
         {
             if let Some(s) = &self.switched
                 && want.is_none_or(|(d, _)| d != s.display)
-            {
-                if let Some(s) = self.switched.take() {
+                && let Some(s) = self.switched.take() {
                     s.restore();
                 }
-            }
             if let Some((display, fps)) = want
                 && self.switched.is_none()
                 && self.looked != key

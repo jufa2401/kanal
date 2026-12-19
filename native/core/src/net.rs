@@ -62,3 +62,9 @@ impl Net {
         }
     }
 }
+
+impl Default for Net {
+    fn default() -> Self {
+        Self::new()
+    }
+}

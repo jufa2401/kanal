@@ -158,11 +158,10 @@ pub fn decode(annex_b: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
             return Err(format!("decode: state {state:#x}"));
         }
         // A decoder that holds the picture back gives it on flush
-        if info.iBufferStatus != 1 {
-            if let Some(flush) = vt.FlushFrame {
+        if info.iBufferStatus != 1
+            && let Some(flush) = vt.FlushFrame {
                 flush(dec.0, dst.as_mut_ptr(), &mut info);
             }
-        }
         if info.iBufferStatus != 1 || dst.iter().any(|p| p.is_null()) {
             return Err("no picture".into());
         }

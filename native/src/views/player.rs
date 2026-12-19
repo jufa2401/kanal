@@ -78,11 +78,10 @@ impl Gate {
     }
 
     fn armed(&mut self, now: u64, state: &str, vod: bool) -> bool {
-        if let Some(sent) = self.sent {
-            if !self.armed && vod && (state == "indlæser" || now.saturating_sub(sent) >= GATE_MS) {
+        if let Some(sent) = self.sent
+            && !self.armed && vod && (state == "indlæser" || now.saturating_sub(sent) >= GATE_MS) {
                 self.armed = true;
             }
-        }
         self.armed
     }
 }
@@ -1231,12 +1230,11 @@ impl View for VodPlayerView {
                     }
                     self.show_osd(ctx, false);
                 }
-                if self.running && !paused && !st.ended {
-                    if let Some(secs) = self.reporter.tick(now, st.position_ms) {
+                if self.running && !paused && !st.ended
+                    && let Some(secs) = self.reporter.tick(now, st.position_ms) {
                         let duration = self.duration_ms(&st) as f64 / 1000.0;
                         self.save(ctx, secs, duration, false);
                     }
-                }
                 let watching = self.playing(&st) && !self.scrub.active();
                 match self.stall.check(now, st.position_ms, watching) {
                     Stall::None => {}
@@ -1256,11 +1254,10 @@ impl View for VodPlayerView {
         }
         let _ = self.scrub.update(ctx);
         // A scrub's seek has landed (the media server reports near the target), or it took too long to say
-        if let Some((at, until, before)) = self.landing {
-            if (st.position_ms != before && st.position_ms.abs_diff(at) <= LANDING_NEAR_MS) || now >= until {
+        if let Some((at, until, before)) = self.landing
+            && ((st.position_ms != before && st.position_ms.abs_diff(at) <= LANDING_NEAR_MS) || now >= until) {
                 self.landing = None;
             }
-        }
         self.follow_time_codes(ctx, &st);
         let stay = self.stays(&st);
         if self.osd.tick(now, stay) {

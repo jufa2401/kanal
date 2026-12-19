@@ -110,13 +110,12 @@ impl Scrub {
         let c = card_layout(l, share, state != State::Absent);
         if let Some(img) = c.image {
             let frame = self.preview.frame().cloned();
-            if let Some(f) = &frame {
-                if self.tex.as_ref().map(|t| t.0) != Some(f.index) {
+            if let Some(f) = &frame
+                && self.tex.as_ref().map(|t| t.0) != Some(f.index) {
                     self.drop_tex(ctx);
                     let t = ctx.gfx.texture_rgba(f.width as i32, f.height as i32, &f.rgba);
                     self.tex = Some((f.index, t));
                 }
-            }
             let outer = rect(img.x - BORDER, img.y - BORDER, img.w + 2 * BORDER, img.h + 2 * BORDER);
             ctx.gfx.round_fill(outer, 9, white(0.92));
             match (&frame, &self.tex) {

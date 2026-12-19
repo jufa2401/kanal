@@ -169,20 +169,18 @@ impl Shelf {
     /// Fetches the season picked on the tabs and shows it
     pub fn update(&mut self, ctx: &mut Ctx) {
         let now = self.now_ms(ctx);
-        if let Some(i) = self.pick.poll(now) {
-            if let Some(s) = self.seasons.get(i) {
+        if let Some(i) = self.pick.poll(now)
+            && let Some(s) = self.seasons.get(i) {
                 let (path, k) = (s.path.clone(), i);
                 self.pending = ctx.jobs.run(move |net| catalog::get_page(net, &path).map(|p| (k, p)));
             }
-        }
-        if let Some(Ok((k, page))) = self.pending.poll() {
-            if k == self.pick.index {
+        if let Some(Ok((k, page))) = self.pending.poll()
+            && k == self.pick.index {
                 self.shown = k;
                 self.show_episodes(ctx, page.episodes);
                 self.mark();
                 ctx.animate(Duration::from_millis(300));
             }
-        }
         if let Some(r) = &mut self.row {
             r.update(ctx);
         }

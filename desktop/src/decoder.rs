@@ -129,13 +129,11 @@ fn va_vendor() -> Option<&'static str> {
     let mut found = Vec::new();
     for e in std::fs::read_dir("/sys/class/drm").ok()?.flatten() {
         let name = e.file_name().to_string_lossy().to_string();
-        if name.starts_with("card") && !name.contains('-') {
-            if let Some(v) = std::fs::read_to_string(e.path().join("device/vendor")).ok().and_then(|v| vendor_name(v.trim())) {
-                if !found.contains(&v) {
+        if name.starts_with("card") && !name.contains('-')
+            && let Some(v) = std::fs::read_to_string(e.path().join("device/vendor")).ok().and_then(|v| vendor_name(v.trim()))
+                && !found.contains(&v) {
                     found.push(v);
                 }
-            }
-        }
     }
     if found.len() == 1 { found.pop() } else { None }
 }
@@ -177,11 +175,10 @@ fn describe_with(element: &str, vendor: Option<&str>) -> String {
 fn hardware_label_for(available: &[String], vendor: Option<&str>) -> String {
     let mut names: Vec<String> = Vec::new();
     for e in available {
-        if let Some(n) = hardware_name(e, vendor) {
-            if !names.contains(&n) {
+        if let Some(n) = hardware_name(e, vendor)
+            && !names.contains(&n) {
                 names.push(n);
             }
-        }
     }
     if names.is_empty() { "Grafikkort (ikke tilgængelig)".to_string() } else { format!("Grafikkort ({})", names.join(" + ")) }
 }

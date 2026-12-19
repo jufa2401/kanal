@@ -163,11 +163,10 @@ impl KeyInput {
 
     /// The repeat filter: `None` for a repeat that arrives too soon (it counts as used)
     fn emit(&mut self, key: Key, now_ms: u64) -> Option<Key> {
-        if let Some((last, at)) = self.last {
-            if last == key && now_ms.saturating_sub(at) < REPEAT_MS {
+        if let Some((last, at)) = self.last
+            && last == key && now_ms.saturating_sub(at) < REPEAT_MS {
                 return None;
             }
-        }
         self.last = Some((key, now_ms));
         Some(key)
     }

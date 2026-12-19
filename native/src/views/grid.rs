@@ -105,7 +105,7 @@ impl GridView {
         let offset = if row == 0 { 0 } else { GRID_TOP + row as i32 * self.pitch - SCROLL_TOP };
         self.offset.set(offset as f32, Duration::from_millis(300));
         ctx.animate(Duration::from_millis(350));
-        if self.items.len() > 0 && row + PAGE_AHEAD_ROWS >= (self.items.len() - 1) / self.cols {
+        if !self.items.is_empty() && row + PAGE_AHEAD_ROWS >= (self.items.len() - 1) / self.cols {
             self.load_more(ctx);
         }
     }

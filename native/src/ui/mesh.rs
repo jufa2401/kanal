@@ -160,7 +160,7 @@ mod tests {
     /// The mesh's alpha at a point (barycentric interpolation inside its triangles; max over overlaps)
     fn alpha_at(m: &Mesh, p: [f32; 2]) -> f32 {
         let mut best = 0.0f32;
-        for t in m.idx.chunks_exact(3) {
+        for t in m.idx.as_chunks::<3>().0 {
             let [a, b, c] = [t[0], t[1], t[2]].map(|i| &m.verts[i as usize]);
             let d = (b.pos[1] - c.pos[1]) * (a.pos[0] - c.pos[0]) + (c.pos[0] - b.pos[0]) * (a.pos[1] - c.pos[1]);
             if d.abs() < 1e-9 {

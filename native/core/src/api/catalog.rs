@@ -230,13 +230,12 @@ pub fn to_item(raw: &Value) -> Item {
         kind,
         ..Default::default()
     };
-    if item.kind == "event" {
-        if let (Some(start), Some(end)) =
+    if item.kind == "event"
+        && let (Some(start), Some(end)) =
             (raw["eventStartDate"].as_str().and_then(parse_iso_ms), raw["eventEndDate"].as_str().and_then(parse_iso_ms))
         {
             item.event = Some(LiveEvent { start, end, channel_id: s(&cf["ChannelId"]), vod_id: recording_path(raw) });
         }
-    }
     item
 }
 
@@ -644,7 +643,7 @@ pub fn format_duration(seconds: u32) -> String {
     let min = (seconds as f64 / 60.0).round() as u32;
     if min < 60 {
         format!("{min} min")
-    } else if min % 60 != 0 {
+    } else if !min.is_multiple_of(60) {
         format!("{} t {} min", min / 60, min % 60)
     } else {
         format!("{} t", min / 60)

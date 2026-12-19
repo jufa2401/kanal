@@ -365,8 +365,8 @@ impl AccountView {
             y += 39;
             draw_button(ctx.gfx, PAD, y, label, self.has_focus);
         }
-        if code.is_some() {
-            if let Some((_, qr)) = &self.qr {
+        if code.is_some()
+            && let Some((_, qr)) = &self.qr {
                 let side = qr.pixels as i32;
                 let qx = QR_X + (QR_W - side) / 2;
                 ctx.gfx.round_fill(rect(qx, MAIN_Y, side, side), QR_RADIUS, white(1.0));
@@ -376,7 +376,6 @@ impl AccountView {
                 let w = ctx.gfx.measure(F_CAPTION, text::QR_CAPTION);
                 ctx.gfx.text_in(F_CAPTION, text::QR_CAPTION, QR_X + (QR_W - w) / 2, MAIN_Y + side + 24, 33, white(0.6));
             }
-        }
     }
 }
 

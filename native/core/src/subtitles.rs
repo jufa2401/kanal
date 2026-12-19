@@ -60,12 +60,11 @@ pub fn parse_vtt(text: &str) -> Vec<Cue> {
                 text_lines.push(clean);
             }
         }
-        if let Some(mut cue) = cue {
-            if !text_lines.is_empty() {
+        if let Some(mut cue) = cue
+            && !text_lines.is_empty() {
                 cue.text = text_lines.join("\n");
                 cues.push(cue);
             }
-        }
     }
     sort_by_start(cues)
 }
@@ -167,11 +166,10 @@ fn parse_time(s: &str) -> f64 {
     if !digits(min, 2) || !digits(sec, 2) || frac.is_some_and(|f| !digits(f, 3)) {
         return -1.0;
     }
-    if let Some(h) = hours {
-        if h.is_empty() || !h.bytes().all(|b| b.is_ascii_digit()) {
+    if let Some(h) = hours
+        && (h.is_empty() || !h.bytes().all(|b| b.is_ascii_digit())) {
             return -1.0;
         }
-    }
     let (min, sec): (u64, u64) = (min.parse().unwrap(), sec.parse().unwrap());
     if min > 59 || sec > 59 {
         return -1.0;

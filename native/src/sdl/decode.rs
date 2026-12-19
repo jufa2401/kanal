@@ -47,8 +47,8 @@ fn png(data: &[u8]) -> Result<Rgba, String> {
     let n = (w * h) as usize;
     let px = match info.color_type {
         png::ColorType::Rgba => src.to_vec(),
-        png::ColorType::Rgb => src.chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect(),
-        png::ColorType::GrayscaleAlpha => src.chunks_exact(2).flat_map(|p| [p[0], p[0], p[0], p[1]]).collect(),
+        png::ColorType::Rgb => src.as_chunks::<3>().0.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect(),
+        png::ColorType::GrayscaleAlpha => src.as_chunks::<2>().0.iter().flat_map(|p| [p[0], p[0], p[0], p[1]]).collect(),
         png::ColorType::Grayscale => src.iter().flat_map(|&g| [g, g, g, 255]).collect(),
         png::ColorType::Indexed => return Err("PNG: palette not expanded".into()),
     };
@@ -69,8 +69,8 @@ mod tests {
     /// ffmpeg's testsrc2 (synthetic, see fixtures): a colourful frame, so a decode that drops channels shows
     fn assert_picture(w: u32, h: u32, px: &[u8]) {
         assert_eq!(px.len(), (w * h * 4) as usize);
-        assert!(px.chunks_exact(4).all(|p| p[3] == 255), "opaque");
-        let colourful = px.chunks_exact(4).filter(|p| p[0].abs_diff(p[1]) > 40 || p[1].abs_diff(p[2]) > 40).count();
+        assert!(px.as_chunks::<4>().0.iter().all(|p| p[3] == 255), "opaque");
+        let colourful = px.as_chunks::<4>().0.iter().filter(|p| p[0].abs_diff(p[1]) > 40 || p[1].abs_diff(p[2]) > 40).count();
         assert!(colourful > (w * h / 10) as usize, "{colourful} colourful pixels");
     }
 
@@ -91,7 +91,7 @@ mod tests {
     fn grey_and_alpha_pngs_become_rgba() {
         let (w, h, px) = decode_rgba(&fixture("gray.png")).unwrap();
         assert_eq!((w, h, px.len()), (40, 30, 40 * 30 * 4));
-        assert!(px.chunks_exact(4).all(|p| p[0] == p[1] && p[1] == p[2] && p[3] == 255));
+        assert!(px.as_chunks::<4>().0.iter().all(|p| p[0] == p[1] && p[1] == p[2] && p[3] == 255));
         let (w, h, px) = decode_rgba(&fixture("rgba.png")).unwrap();
         assert_eq!((w, h, px.len()), (40, 30, 40 * 30 * 4));
     }

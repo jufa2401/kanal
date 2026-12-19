@@ -254,11 +254,10 @@ impl<T: Clone> TtlCache<T> {
     pub fn put(&mut self, url: &str, now_ms: u64, value: T) {
         if !self.entries.contains_key(url) {
             self.order.push_back(url.to_string());
-            if self.order.len() > MAX_ENTRIES {
-                if let Some(old) = self.order.pop_front() {
+            if self.order.len() > MAX_ENTRIES
+                && let Some(old) = self.order.pop_front() {
                     self.entries.remove(&old);
                 }
-            }
         }
         self.entries.insert(url.to_string(), (now_ms, value));
     }

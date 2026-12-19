@@ -54,11 +54,10 @@ impl Cache {
     fn remember(st: &mut State, url: &str, value: Value) {
         if !st.entries.contains_key(url) {
             st.order.push_back(url.to_string());
-            if st.order.len() > MAX_ENTRIES {
-                if let Some(old) = st.order.pop_front() {
+            if st.order.len() > MAX_ENTRIES
+                && let Some(old) = st.order.pop_front() {
                     st.entries.remove(&old);
                 }
-            }
         }
         st.entries.insert(url.to_string(), Entry { time: Instant::now(), value });
     }
@@ -85,11 +84,10 @@ impl Cache {
     {
         let mut st = self.state.lock().unwrap();
         loop {
-            if let Some(v) = Self::kept(&st, url, ttl) {
-                if let Some(t) = v.downcast_ref::<T>() {
+            if let Some(v) = Self::kept(&st, url, ttl)
+                && let Some(t) = v.downcast_ref::<T>() {
                     return Ok(t.clone());
                 }
-            }
             if !st.inflight.contains(url) {
                 break;
             }

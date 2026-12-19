@@ -19,8 +19,10 @@ pub const HIT_TABS: usize = 4;
 pub const HIT_TILES: usize = 5;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Default)]
 pub enum Zone {
     Tabs,
+    #[default]
     Tiles,
 }
 
@@ -59,11 +61,6 @@ pub struct Shelf {
     scroll: ScrollHandle,
 }
 
-impl Default for Zone {
-    fn default() -> Zone {
-        Zone::Tiles
-    }
-}
 
 impl Default for Shelf {
     fn default() -> Shelf {

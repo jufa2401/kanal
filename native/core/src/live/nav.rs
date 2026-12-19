@@ -254,20 +254,18 @@ impl LiveNav {
         }
         let mut guide_for = None;
         let focused = state.channels.get(self.focus);
-        if self.shelf_ready {
-            if let Some(c) = focused {
+        if self.shelf_ready
+            && let Some(c) = focused {
                 self.check_more();
                 // The guide is asked again only once its cache has run out
                 guide_for = Some(c.id.clone());
                 self.fill_shelf(state, now_ms);
             }
-        }
         // DRTV Ekstra's event starting or ending under the focus
-        if let Some(c) = focused {
-            if state.on_air(c, now_ms) != self.focus_on_air {
+        if let Some(c) = focused
+            && state.on_air(c, now_ms) != self.focus_on_air {
                 self.preview_soon(now_ms);
             }
-        }
         guide_for
     }
 
@@ -568,11 +566,10 @@ impl LiveNav {
         // In the shelf: focus stays on its programme and in view (if it has started and left the list, on the tile
         // at its place)
         let mut at = self.shelf_focus.min(n - 1);
-        if let Some(f) = &focused {
-            if let Some(j) = self.shelf_entries.iter().position(|p| p.id == f.id) {
+        if let Some(f) = &focused
+            && let Some(j) = self.shelf_entries.iter().position(|p| p.id == f.id) {
                 at = j;
             }
-        }
         self.shelf_focus = at;
         let first = (at as i64).min((self.shelf_first as i64).max(at as i64 - SHELF_SHOWN as i64 + 1));
         self.scroll_shelf(first as usize, false);

@@ -202,12 +202,11 @@ impl Tuner {
     pub fn on_status(&mut self, data: &Data, st: &Status, now: u64) -> Option<Retune> {
         let index = self.playing.filter(|_| !self.gave_up)?;
         let running = self.running(st, now);
-        if running {
-            if let Some((title, at)) = self.zap.take() {
+        if running
+            && let Some((title, at)) = self.zap.take() {
                 crate::log(&self.perf.note_zap(&title, now.saturating_sub(at)));
                 crate::log(&crate::starttiming::start_line(&title, &zap_times(self.zap_lead_ms, st)));
             }
-        }
         if let Some(again) = self.still.tick(now, running && !st.paused, st.position_ms) {
             let title = data.channels.get(index).map(|c| c.title.clone()).unwrap_or_default();
             if again {
@@ -395,11 +394,10 @@ impl LiveHub {
     }
 
     fn save(&self, now: i64) {
-        if let Some(s) = &self.store {
-            if !self.data.channels.is_empty() {
+        if let Some(s) = &self.store
+            && !self.data.channels.is_empty() {
                 s.save(store::keys::LIVE, &self.data.to_saved(now));
             }
-        }
     }
 
     /// A channel's guide (the shelf's, the Tv-guide's): fetched on a worker, shown when `guide_rev` moves

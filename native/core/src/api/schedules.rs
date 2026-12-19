@@ -408,16 +408,14 @@ impl GuideCache {
     }
 
     fn put(&self, url: &str, now_ms: i64, value: Arc<Vec<Programme>>) {
-        if let Ok(mut inner) = self.inner.lock() {
-            if inner.entries.insert(url.to_string(), (now_ms, value)).is_none() {
+        if let Ok(mut inner) = self.inner.lock()
+            && inner.entries.insert(url.to_string(), (now_ms, value)).is_none() {
                 inner.order.push_back(url.to_string());
-                if inner.order.len() > CACHE_MAX_ENTRIES {
-                    if let Some(old) = inner.order.pop_front() {
+                if inner.order.len() > CACHE_MAX_ENTRIES
+                    && let Some(old) = inner.order.pop_front() {
                         inner.entries.remove(&old);
                     }
-                }
             }
-        }
     }
 
     /// Forget everything (logging in or out changes what DR sends)

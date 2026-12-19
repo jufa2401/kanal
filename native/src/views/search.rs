@@ -198,8 +198,8 @@ impl SearchView {
 impl View for SearchView {
     fn update(&mut self, ctx: &mut Ctx) {
         self.actions.update(ctx);
-        if let Some((ask, p)) = &mut self.pending {
-            if let Some(answer) = p.poll() {
+        if let Some((ask, p)) = &mut self.pending
+            && let Some(answer) = p.poll() {
                 let ask = ask.clone();
                 self.pending = None;
                 if let Err(e) = &answer {
@@ -210,7 +210,6 @@ impl View for SearchView {
                     ctx.animate(Duration::from_millis(300));
                 }
             }
-        }
         let now = self.now_ms();
         if let Some(ask) = self.model.poll(now) {
             let (s, term, li) = (self.searcher.clone(), ask.term.clone(), logged_in());
@@ -275,12 +274,11 @@ impl View for SearchView {
     fn key(&mut self, ctx: &mut Ctx, key: Key) -> bool {
         let Some(mk) = key.misc() else { return false };
         // OK held on a programme: its panel (search.ts `holdKey`)
-        if key == Key::Hold {
-            if let Some(ResultItem::Item(it)) = self.model.focused_item() {
+        if key == Key::Hold
+            && let Some(ResultItem::Item(it)) = self.model.focused_item() {
                 let item = item_of(it);
                 return hold_key(ctx, Some(&item), None, OpenWith::Open);
             }
-        }
         let (now, searcher, li) = (self.now_ms(), self.searcher.clone(), logged_in());
         let kept = move |t: &str| searcher.is_kept(t, li);
         match self.model.on_key(mk, now, &kept) {

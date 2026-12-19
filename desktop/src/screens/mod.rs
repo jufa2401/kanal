@@ -181,7 +181,7 @@ impl Live {
         }
         if !self.loaded && !self.channels_job.waiting() && now_ms - self.asked_at > 30_000 {
             self.asked_at = now_ms;
-            self.channels_job = jobs.run(|net| schedules::channels(net));
+            self.channels_job = jobs.run(schedules::channels);
         }
         match self.schedules_job.poll() {
             Some(Ok(s)) => {

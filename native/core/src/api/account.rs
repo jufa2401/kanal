@@ -143,7 +143,7 @@ pub fn to_item(raw: &Value) -> Item {
         item.event = Some(LiveEvent {
             start: super::auth::parse_iso_ms(start).unwrap_or(0),
             end: super::auth::parse_iso_ms(end).unwrap_or(0),
-            channel_id: cf["ChannelId"].as_str().unwrap_or("").to_string(),
+            channel_id: id_text(&cf["ChannelId"]),
             vod_id: vod_id.to_string(),
         });
     }
@@ -697,6 +697,9 @@ mod tests {
         // The recording is its page path: customFields.VodItemPath first (what DR's web app reads)
         let ev = to_item(&json!({"id": 9, "type": "event", "eventStartDate": "2027-01-15T10:00:00Z", "eventEndDate": "2027-01-15T12:00:00Z", "vodItemWatchPath": "/se/x_1234", "customFields": {"VodItemPath": "/se/y_5678"}}));
         assert_eq!(ev.event.unwrap().vod_id, "/se/y_5678");
+        // DR sometimes sends ChannelId as a number
+        let ev = to_item(&json!({"id": 9, "type": "event", "eventStartDate": "2027-01-15T10:00:00Z", "eventEndDate": "2027-01-15T12:00:00Z", "customFields": {"ChannelId": 20875}}));
+        assert_eq!(ev.event.unwrap().channel_id, "20875");
     }
 
     #[test]

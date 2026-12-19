@@ -22,7 +22,7 @@ async function run(opts: FakeOpts = {}, env: Record<string, string | undefined> 
   const outDir = join(tmp(), "shots");
   const runner = new Runner({
     tv: fake, outDir, maxTitles: 8, env, pollMs: 1000,
-    sleep: async (ms) => { t += ms; },
+    sleep: (ms) => { t += ms; return Promise.resolve(); },
     now: () => t,
     say: (l) => { said.push(l); },
     aborted: () => false,
@@ -312,7 +312,7 @@ describe("a full run against the fake TV", () => {
       return r;
     };
     let t = 0;
-    const runner = new Runner({ tv: fake, outDir: join(tmp(), "o"), maxTitles: 8, env: {}, pollMs: 1000, sleep: async (ms) => { t += ms; }, now: () => t, say: () => {}, aborted: () => false });
+    const runner = new Runner({ tv: fake, outDir: join(tmp(), "o"), maxTitles: 8, env: {}, pollMs: 1000, sleep: (ms) => { t += ms; return Promise.resolve(); }, now: () => t, say: () => {}, aborted: () => false });
     const report = await runner.run(plan);
     expect(byId(report, "vod-pause-key").status).toBe("PASS");
     expect(byId(report, "vod-play-key").status).toBe("SKIP");
@@ -360,7 +360,7 @@ describe("cleanup", () => {
       return real(args);
     };
     let t = 0;
-    const runner = new Runner({ tv: fake, outDir: join(tmp(), "o"), maxTitles: 8, env: {}, pollMs: 1000, sleep: async (ms) => { t += ms; }, now: () => t, say: () => {}, aborted: () => false });
+    const runner = new Runner({ tv: fake, outDir: join(tmp(), "o"), maxTitles: 8, env: {}, pollMs: 1000, sleep: (ms) => { t += ms; return Promise.resolve(); }, now: () => t, say: () => {}, aborted: () => false });
     const report = await runner.run(plan);
     expect(byId(report, "vod-osd").status).toBe("FAIL");
     expect(byId(report, "vod-osd").problems[0]).toContain("socket exploded");
@@ -369,9 +369,9 @@ describe("cleanup", () => {
 
   test("when the TV is unreachable at the start, nothing is launched and nothing relaunched", async () => {
     const fake = new FakeTv(initialState({ original: ORIGINAL }));
-    fake.call = async (args) => { fake.calls.push(args); return { code: 1, out: "", err: "ssh: Connection refused" }; };
+    fake.call = (args) => { fake.calls.push(args); return Promise.resolve({ code: 1, out: "", err: "ssh: Connection refused" }); };
     let t = 0;
-    const runner = new Runner({ tv: fake, outDir: join(tmp(), "o"), maxTitles: 8, env: {}, pollMs: 1000, sleep: async (ms) => { t += ms; }, now: () => t, say: () => {}, aborted: () => false });
+    const runner = new Runner({ tv: fake, outDir: join(tmp(), "o"), maxTitles: 8, env: {}, pollMs: 1000, sleep: (ms) => { t += ms; return Promise.resolve(); }, now: () => t, say: () => {}, aborted: () => false });
     const report = await runner.run(buildPlan());
     expect(report.fatal).toContain("tv fg failed");
     expect(fake.calls).toEqual([["fg"]]);
@@ -394,7 +394,7 @@ async function runInterrupted() {
   const outDir = join(tmp(), "shots");
   const runner = new Runner({
     tv: fake, outDir, maxTitles: 8, env: {}, pollMs: 1000,
-    sleep: async (ms) => { t += ms; }, now: () => t,
+    sleep: (ms) => { t += ms; return Promise.resolve(); }, now: () => t,
     say: (l) => { if (l.startsWith("[")) steps++; }, aborted: () => steps > 6,
   });
   const report = await runner.run(buildPlan());

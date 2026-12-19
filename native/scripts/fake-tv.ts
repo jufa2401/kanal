@@ -180,7 +180,11 @@ export class FakeTv implements Tv {
     }
   }
 
-  async call(args: string[]): Promise<Result> {
+  call(args: string[]): Promise<Result> {
+    return Promise.try(() => this.answer(args));
+  }
+
+  private answer(args: string[]): Result {
     this.calls.push(args);
     const s = this.s;
     const [cmd, ...a] = args;

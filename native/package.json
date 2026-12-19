@@ -1,0 +1,19 @@
+{
+  "name": "kanal-scripts",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "bun test scripts",
+    "typecheck": "tsrs -p tsconfig.json --noEmit",
+    "lint": "oxlint",
+    "lint:fix": "oxlint --fix",
+    "fmt": "oxfmt",
+    "fmt:check": "oxfmt --check"
+  },
+  "devDependencies": {
+    "@types/bun": "1.4.5",
+    "oxfmt": "^0.82.0",
+    "oxlint": "^1.97.0",
+    "tsrs": "7.1.0"
+  }
+}

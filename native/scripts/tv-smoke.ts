@@ -996,7 +996,7 @@ async function main(): Promise<number> {
   // TV_SMOKE_NO_WAIT: the tests run the whole plan against a fake CLI on a virtual clock
   let virtual = Date.now();
   const noWait = !!process.env.TV_SMOKE_NO_WAIT;
-  const sleep = noWait ? async (ms: number) => { virtual += ms; } : (ms: number) => Bun.sleep(ms);
+  const sleep = noWait ? (ms: number) => { virtual += ms; return Promise.resolve(); } : (ms: number) => Bun.sleep(ms);
   const now = noWait ? () => virtual : () => Date.now();
   const root = resolve(import.meta.dir, "..");
   const outDir = resolve(args.out ?? defaultOutDir(root, new Date()));
@@ -1012,5 +1012,5 @@ async function main(): Promise<number> {
 }
 
 if (import.meta.main) {
-  main().then((c) => process.exit(c), (e) => { console.error(`tv-smoke: ${e.message ?? e}`); process.exit(2); });
+  main().then((c) => process.exit(c), (e: unknown) => { console.error(`tv-smoke: ${e instanceof Error ? e.message : String(e)}`); process.exit(2); });
 }

@@ -15,7 +15,7 @@ const api = `https://api.github.com/repos/webosbrew/SDL-webOS/contents/`;
 async function get(path: string): Promise<string> {
   const res = await fetch(base + path);
   if (!res.ok) throw new Error(`${base + path}: HTTP ${res.status}`);
-  return await res.text();
+  return res.text();
 }
 async function list(dir: string): Promise<string[]> {
   const res = await fetch(`${api}${dir}?ref=${TAG}`, { headers: process.env.GITHUB_TOKEN ? { authorization: `Bearer ${process.env.GITHUB_TOKEN}` } : {} });
@@ -55,7 +55,7 @@ for (const f of (await list("wayland-protocols")).filter((n) => n.endsWith(".xml
   const holders = lines.filter((l) => /^copyright/i.test(l));
   const body = lines.filter((l) => !/^copyright/i.test(l)).join("\n").trim();
   const g = groups.get(body) ?? { holders: new Set(), files: [] };
-  holders.forEach((h) => g.holders.add(h));
+  for (const h of holders) g.holders.add(h);
   g.files.push(f.replace(/\.xml$/, ""));
   groups.set(body, g);
 }

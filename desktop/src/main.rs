@@ -6,6 +6,7 @@
 #![cfg_attr(all(target_os = "windows", not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app;
+mod audio;
 mod chrome;
 mod cli;
 mod codec;
@@ -28,6 +29,29 @@ use gpui_kit::*;
 pub const APP_ID: &str = "dk.kanal.desktop";
 
 gpui_kit::actions!(kanal, [Quit, ToggleFullScreen, TogglePip, Minimize, Hide, HideOthers, ShowAll]);
+
+// The speaker button's icons (Lucide, from gpui-kit's bundle; its default set has none of them)
+gpui_kit::assets::icon_assets!(ExtraIcons, [Volume1, Volume2, VolumeX]);
+
+/// gpui-kit's default icons and the app's extras
+struct AppAssets;
+
+impl AssetSource for AppAssets {
+    fn load(&self, path: &str) -> gpui_kit::Result<Option<std::borrow::Cow<'static, [u8]>>> {
+        if let Some(bytes) = ExtraIcons.load(path)? {
+            return Ok(Some(bytes));
+        }
+        gpui_kit::assets::Assets.load(path)
+    }
+
+    fn list(&self, path: &str) -> gpui_kit::Result<Vec<SharedString>> {
+        let mut paths = gpui_kit::assets::Assets.list(path)?;
+        paths.extend(ExtraIcons.list(path)?);
+        paths.sort();
+        paths.dedup();
+        Ok(paths)
+    }
+}
 
 /// The menu bar (the app menu is titled by the bundle's name, "Kanal") and its key bindings. ⌃⌘F is the Mac's
 /// full-screen key; ⌘F stays as the app's old one (the first binding is the one the menu shows).
@@ -130,7 +154,7 @@ fn main() {
     // GPUI decodes WebP; --jpg asks for JPEG (the schedules' pictures follow)
     kanal_core::api::catalog::set_webp(!opts.jpg);
 
-    gpui_kit::platform::application().with_assets(gpui_kit::assets::Assets).run(move |cx: &mut App| {
+    gpui_kit::platform::application().with_assets(AppAssets).run(move |cx: &mut App| {
         gpui_kit::init(cx);
         set_up_menus(cx);
         let bounds = Bounds::centered(None, size(px(opts.width), px(opts.height)), cx);

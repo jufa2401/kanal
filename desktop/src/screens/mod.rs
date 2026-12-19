@@ -50,6 +50,8 @@ pub enum Action {
     Back,
     /// The window into the OS's full screen or out of it (a player's button, a double click on its picture)
     ToggleFullScreen,
+    /// The user's sound off or on again (a player's speaker button)
+    ToggleMute,
     /// An on-demand title (logged out: the login first, as `playItem`). `playlist`: its season's episodes.
     PlayVod { item: Item, playlist: Vec<Item>, from: Option<f64> },
     /// A live channel full screen (index in the channel list)
@@ -66,6 +68,8 @@ pub enum Action {
 pub struct Video {
     pub player: Option<Box<dyn Player>>,
     pub url: Option<String>,
+    /// The user's volume and mute (`audio.rs`), given to every load
+    pub audio: crate::audio::Audio,
 }
 
 impl Video {
@@ -78,8 +82,19 @@ impl Video {
         let p = self.player.as_mut().ok_or("ingen videoafspiller")?;
         eprintln!("kanal: load {url} at {start:.0}s");
         p.load_at(url, start)?;
+        p.set_volume(self.audio.gain());
+        p.set_muted(self.audio.muted);
         self.url = Some(url.to_string());
         Ok(())
+    }
+
+    /// The user changed the volume or the mute: what plays hears it at once
+    pub fn set_audio(&mut self, audio: crate::audio::Audio) {
+        self.audio = audio;
+        if let Some(p) = self.player.as_mut() {
+            p.set_volume(audio.gain());
+            p.set_muted(audio.muted);
+        }
     }
 
     /// Plays a screen's preview clip from the start, muted (`clip.rs`)
@@ -96,7 +111,8 @@ impl Video {
     pub fn tune(&mut self, url: &str) -> Result<(), String> {
         if self.url.as_deref() == Some(url) {
             if let Some(p) = self.player.as_mut() {
-                p.set_muted(false);
+                p.set_volume(self.audio.gain());
+                p.set_muted(self.audio.muted);
                 if p.state() == PlayState::Paused {
                     p.play();
                 }

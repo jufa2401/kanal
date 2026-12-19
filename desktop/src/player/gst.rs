@@ -109,6 +109,9 @@ pub struct GstPlayer {
     /// PulseAudio/PipeWire stream's mute, which the sound server remembers per app (module-stream-restore), so a
     /// muted preview would otherwise start every later stream of Kanal muted
     muted: bool,
+    /// The gain (`set_volume`), said again with the mute when the pipeline reaches Playing (the sound server restores
+    /// the app's last stream volume as well)
+    gain: f64,
     /// A flushing seek runs (until ASYNC_DONE): the pipeline passes through PAUSED, which is not the user's pause
     seeking: bool,
 }
@@ -151,6 +154,7 @@ impl GstPlayer {
             buffering_paused: false,
             is_live: false,
             muted: false,
+            gain: 1.0,
             seeking: false,
         })
     }
@@ -217,6 +221,7 @@ impl Player for GstPlayer {
         let (pipeline, sink) = self.make_pipeline(url)?;
         self.muted = false;
         pipeline.set_property("mute", false);
+        pipeline.set_property("volume", self.gain);
         let started = pipeline.set_state(gst::State::Playing).map_err(|e| format!("cannot play: {e}"))?;
         self.is_live = started == gst::StateChangeSuccess::NoPreroll;
         self.target_playing = true;
@@ -316,6 +321,7 @@ impl Player for GstPlayer {
                         self.state = PlayState::Playing;
                         // The stream exists now: this overrides the mute the sound server restored for it
                         pipeline.set_property("mute", self.muted);
+                        pipeline.set_property("volume", self.gain);
                     }
                     // Paused for buffering or on the way through a seek is not the user's pause
                     gst::State::Paused
@@ -345,6 +351,13 @@ impl Player for GstPlayer {
         self.tracker.update(self.state, self.error.clone(), &mut out);
         self.out.tick();
         out
+    }
+
+    fn set_volume(&mut self, gain: f64) {
+        self.gain = gain.clamp(0.0, 1.0);
+        if let Some(p) = &self.pipeline {
+            p.set_property("volume", self.gain);
+        }
     }
 
     fn set_muted(&mut self, on: bool) {

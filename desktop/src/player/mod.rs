@@ -163,6 +163,8 @@ pub trait Player {
     fn stop(&mut self);
     /// Sound off or on for what is loaded now (a preview clip plays muted); the next load starts with sound again
     fn set_muted(&mut self, _on: bool) {}
+    /// The gain of what is loaded now, 0.0-1.0 linear (`Video` says it again after every load)
+    fn set_volume(&mut self, _gain: f64) {}
     /// Picture in picture on or off; it starts as soon as the OS allows (a `PipEvent` says how it went)
     fn set_pip(&mut self, _on: bool) -> Result<(), String> {
         Err("Billede i billede findes ikke her".into())

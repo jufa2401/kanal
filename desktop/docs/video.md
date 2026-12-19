@@ -477,3 +477,17 @@ content (`IDCompositionVisual::SetContent`). One GPU copy per frame, nothing thr
 5. The commit trick above (`set_parent_origin`) keeps working in later gpui-fast releases.
 6. The rest of the Windows player (playbin3 on Windows, hardware decoders `d3d11h264dec`/`d3d12h264dec`, sound, the
    decrypting proxy) is the Windows player's own work, not this module's.
+
+## Sound level
+
+The volume lives in the app, not in the system mixer: `audio::Audio` keeps a level (0–100 %, 5 % steps) and a mute
+flag, saved in the store (`volume`, `muted`) so the next start and every new stream begin at the same level. The
+player gets `level³` as its gain (a loudness curve: half way sounds about half as loud); macOS sets AVPlayer's
+`volume`, GStreamer sets playbin3's `volume` (re-asserted on PLAYING, like `mute`, because PipeWire's
+stream-restore puts back what it remembered for the app).
+
+In the players the sound control looks and works like YouTube's: a speaker button (a click mutes) with a slider that
+slides out beside it while the pointer is over it; a press or drag on the slider sets the level, and a muted slider
+shows nothing. **+**/**−** (or the mouse wheel over the picture or the control, 40 px a step) change the level in
+5 % steps, **M** mutes; those show the level at the top of the picture for a moment (speaker icon and "N %", or
+"Lyd fra"). Turning it up unmutes; unmuting at 0 % starts at 10 %. A drag saves the level once, when it ends.

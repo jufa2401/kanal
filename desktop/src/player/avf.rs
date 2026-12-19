@@ -379,6 +379,12 @@ impl Player for AvPlayer {
         }
     }
 
+    fn set_volume(&mut self, gain: f64) {
+        if let Some(p) = &self.player {
+            unsafe { p.setVolume(gain.clamp(0.0, 1.0) as f32) }
+        }
+    }
+
     fn set_muted(&mut self, on: bool) {
         // Each load makes a new AVPlayer, which starts with sound
         if let Some(p) = &self.player {

@@ -308,7 +308,7 @@ gpui-fast-scheduler 0.1.24  Apache-2.0
 gpui-fast-windows 0.1.24  Apache-2.0
 gpui-fast 0.1.24  Apache-2.0
 gpui-kit-assets 1.1.0  Apache-2.0
-gpui-kit 1.0.0  Apache-2.0  (licence text from its repository)
+gpui-kit 1.1.0  Apache-2.0  (licence text from its repository)
 gpui 0.3.0  Apache-2.0
 gpui_http_client 0.3.0  Apache-2.0
 gpui_platform 0.3.0  Apache-2.0
@@ -2843,7 +2843,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 [48] Copyright 2024 - 2026 Longbridge <https://longbridge.com>
-Used by: gpui-base 1.1.0, gpui-component 1.1.0, gpui-kit 1.0.0
+Used by: gpui-base 1.1.0, gpui-component 1.1.0, gpui-kit 1.1.0
 ------------------------------------------------------------------------------
 Copyright 2024 - 2026 Longbridge <https://longbridge.com>
 

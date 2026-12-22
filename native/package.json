@@ -11,9 +11,9 @@
     "fmt:check": "oxfmt --check"
   },
   "devDependencies": {
-    "@types/bun": "1.4.5",
+    "@types/bun": "1.5.0",
     "oxfmt": "^0.82.0",
-    "oxlint": "^1.97.0",
+    "oxlint": "^1.99.0",
     "tsrs": "7.1.0"
   }
 }

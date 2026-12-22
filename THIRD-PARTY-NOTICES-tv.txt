@@ -463,7 +463,7 @@ cbc 0.2.1  MIT OR Apache-2.0
 cfg-if 1.0.5  MIT OR Apache-2.0
 chrono 0.4.46  MIT OR Apache-2.0
 chunked_transfer 1.5.0  MIT OR Apache-2.0
-cipher 0.5.2  MIT OR Apache-2.0
+cipher 0.5.3  MIT OR Apache-2.0
 core_maths 0.1.1  MIT
 cpubits 0.1.1  MIT OR Apache-2.0
 crc32fast 1.5.6  MIT OR Apache-2.0
@@ -477,7 +477,7 @@ form_urlencoded 1.2.3  MIT OR Apache-2.0
 hashbrown 0.15.5  MIT OR Apache-2.0
 http 1.6.0  MIT OR Apache-2.0
 httparse 1.10.1  MIT OR Apache-2.0
-httpdate 1.0.3  MIT OR Apache-2.0
+httpdate 1.0.4  MIT OR Apache-2.0
 hybrid-array 0.4.16  MIT OR Apache-2.0
 icu_collections 2.4.0  Unicode-3.0
 icu_locale_core 2.4.0  Unicode-3.0
@@ -516,7 +516,7 @@ serde 1.0.230  MIT OR Apache-2.0
 serde_core 1.0.230  MIT OR Apache-2.0
 serde_json 1.0.157  MIT OR Apache-2.0
 simd-adler32 0.3.10  MIT
-smallvec 1.16.6  MIT OR Apache-2.0
+smallvec 1.16.7  MIT OR Apache-2.0
 stable_deref_trait 1.2.1  MIT OR Apache-2.0
 subtle 2.6.1  BSD-3-Clause
 tiny_http 0.12.0  MIT OR Apache-2.0
@@ -538,15 +538,15 @@ zeroize 1.9.2  Apache-2.0 OR MIT
 zerotrie 0.2.5  Unicode-3.0
 zerovec 0.11.9  Unicode-3.0
 zmij 1.0.23  MIT
-zune-core 0.5.4  MIT OR Apache-2.0 OR Zlib
-zune-jpeg 0.5.15  MIT OR Apache-2.0 OR Zlib
+zune-core 0.5.5  MIT OR Apache-2.0 OR Zlib
+zune-jpeg 0.5.17  MIT OR Apache-2.0 OR Zlib
 
 ==============================================================================
 Part 3: licence texts
 ==============================================================================
 
 [1] Apache License, Version 2.0
-Used by: aes 0.9.4, allocator-api2 0.2.22, ascii 1.1.0, base64 0.23.1, bitflags 2.13.2, block-padding 0.4.2, cbc 0.2.1, cfg-if 1.0.5, chunked_transfer 1.5.0, cipher 0.5.2, cpubits 0.1.1, crc32fast 1.5.6, crypto-common 0.2.2, equivalent 1.0.3, fdeflate 0.3.7, flate2 1.1.11, fontdue 0.9.5, form_urlencoded 1.2.3, hashbrown 0.15.5, http 1.6.0, httparse 1.10.1, httpdate 1.0.3, hybrid-array 0.4.16, idna 1.1.0, idna_adapter 1.2.2, inout 0.2.6, itoa 1.0.19, log 0.4.35, minimal-lexical 0.2.1, miniz_oxide 0.8.9, miniz_oxide 0.9.1, num-traits 0.2.19, once_cell 1.21.4, percent-encoding 2.3.2, png 0.18.1, rustls 0.23.49, rustls-pki-types 1.16.0, serde 1.0.230, serde_core 1.0.230, serde_json 1.0.157, smallvec 1.16.6, stable_deref_trait 1.2.1, tiny_http 0.12.0, ttf-parser 0.25.1, typenum 1.20.1, ureq 3.6.0, ureq-proto 0.7.2, url 2.5.9, utf8-zero 0.8.1, utf8_iter 1.1.0, utf_types 1.0.0, zeroize 1.9.2, zune-core 0.5.4, zune-jpeg 0.5.15
+Used by: aes 0.9.4, allocator-api2 0.2.22, ascii 1.1.0, base64 0.23.1, bitflags 2.13.2, block-padding 0.4.2, cbc 0.2.1, cfg-if 1.0.5, chunked_transfer 1.5.0, cipher 0.5.3, cpubits 0.1.1, crc32fast 1.5.6, crypto-common 0.2.2, equivalent 1.0.3, fdeflate 0.3.7, flate2 1.1.11, fontdue 0.9.5, form_urlencoded 1.2.3, hashbrown 0.15.5, http 1.6.0, httparse 1.10.1, httpdate 1.0.4, hybrid-array 0.4.16, idna 1.1.0, idna_adapter 1.2.2, inout 0.2.6, itoa 1.0.19, log 0.4.35, minimal-lexical 0.2.1, miniz_oxide 0.8.9, miniz_oxide 0.9.1, num-traits 0.2.19, once_cell 1.21.4, percent-encoding 2.3.2, png 0.18.1, rustls 0.23.49, rustls-pki-types 1.16.0, serde 1.0.230, serde_core 1.0.230, serde_json 1.0.157, smallvec 1.16.7, stable_deref_trait 1.2.1, tiny_http 0.12.0, ttf-parser 0.25.1, typenum 1.20.1, ureq 3.6.0, ureq-proto 0.7.2, url 2.5.9, utf8-zero 0.8.1, utf8_iter 1.1.0, utf_types 1.0.0, zeroize 1.9.2, zune-core 0.5.5, zune-jpeg 0.5.17
 ------------------------------------------------------------------------------
 Apache License
                         Version 2.0, January 2004
@@ -727,7 +727,7 @@ END OF TERMS AND CONDITIONS
 
 
 [2] APPENDIX: How to apply the Apache License to your work.
-Used by: aes 0.9.4, base64 0.23.1, bitflags 2.13.2, block-padding 0.4.2, cbc 0.2.1, cfg-if 1.0.5, chunked_transfer 1.5.0, cipher 0.5.2, cpubits 0.1.1, crypto-common 0.2.2, equivalent 1.0.3, flate2 1.1.11, form_urlencoded 1.2.3, hashbrown 0.15.5, httparse 1.10.1, httpdate 1.0.3, hybrid-array 0.4.16, idna 1.1.0, idna_adapter 1.2.2, inout 0.2.6, log 0.4.35, minimal-lexical 0.2.1, num-traits 0.2.19, once_cell 1.21.4, percent-encoding 2.3.2, png 0.18.1, rustls 0.23.49, smallvec 1.16.6, stable_deref_trait 1.2.1, tiny_http 0.12.0, ttf-parser 0.25.1, ureq 3.6.0, ureq-proto 0.7.2, url 2.5.9, utf8_iter 1.1.0, utf_types 1.0.0, zeroize 1.9.2, zune-core 0.5.4, zune-jpeg 0.5.15
+Used by: aes 0.9.4, base64 0.23.1, bitflags 2.13.2, block-padding 0.4.2, cbc 0.2.1, cfg-if 1.0.5, chunked_transfer 1.5.0, cipher 0.5.3, cpubits 0.1.1, crypto-common 0.2.2, equivalent 1.0.3, flate2 1.1.11, form_urlencoded 1.2.3, hashbrown 0.15.5, httparse 1.10.1, httpdate 1.0.4, hybrid-array 0.4.16, idna 1.1.0, idna_adapter 1.2.2, inout 0.2.6, log 0.4.35, minimal-lexical 0.2.1, num-traits 0.2.19, once_cell 1.21.4, percent-encoding 2.3.2, png 0.18.1, rustls 0.23.49, smallvec 1.16.7, stable_deref_trait 1.2.1, tiny_http 0.12.0, ttf-parser 0.25.1, ureq 3.6.0, ureq-proto 0.7.2, url 2.5.9, utf8_iter 1.1.0, utf_types 1.0.0, zeroize 1.9.2, zune-core 0.5.5, zune-jpeg 0.5.17
 ------------------------------------------------------------------------------
 APPENDIX: How to apply the Apache License to your work.
 
@@ -1037,7 +1037,7 @@ DEALINGS IN THE SOFTWARE.
 
 
 [13] zlib licence
-Used by: zune-core 0.5.4, zune-jpeg 0.5.15
+Used by: zune-core 0.5.5, zune-jpeg 0.5.17
 ------------------------------------------------------------------------------
 zlib License
 
@@ -1061,7 +1061,7 @@ freely, subject to the following restrictions:
 
 
 [14] MIT licence
-Used by: zune-core 0.5.4, zune-jpeg 0.5.15
+Used by: zune-core 0.5.5, zune-jpeg 0.5.17
 ------------------------------------------------------------------------------
 MIT License
 
@@ -2377,7 +2377,7 @@ SOFTWARE.
 
 
 [32] MIT licence
-Used by: cipher 0.5.2
+Used by: cipher 0.5.3
 ------------------------------------------------------------------------------
 Copyright (c) 2016-2025 RustCrypto Developers
 
@@ -2857,7 +2857,7 @@ THE SOFTWARE.
 
 
 [49] MIT licence
-Used by: httpdate 1.0.3
+Used by: httpdate 1.0.4
 ------------------------------------------------------------------------------
 Copyright (c) 2016 Pyfisch
 
@@ -3587,7 +3587,7 @@ SOFTWARE.
 
 
 [67] MIT licence
-Used by: smallvec 1.16.6
+Used by: smallvec 1.16.7
 ------------------------------------------------------------------------------
 Copyright (c) 2018 The Servo Project Developers
 

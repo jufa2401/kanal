@@ -344,6 +344,10 @@ fn run(app_id: String, window_id: String, net: Net, cmds: Receiver<Cmd>, status:
     // whether a frozen picture can be seen: `livewatch`)
     let mut live_load = false;
     let mut position_seen = false;
+    // The position against the clock, and the live playlist beside the player (log lines only: `playlog`)
+    let mut playlog = crate::playlog::PlayLog::default();
+    let clock = Instant::now();
+    let playlist_watch = Arc::new(std::sync::atomic::AtomicU32::new(0));
     'outer: loop {
         // The media server's events, between commands
         luna.pump();
@@ -359,6 +363,12 @@ fn run(app_id: String, window_id: String, net: Net, cmds: Receiver<Cmd>, status:
                 continue;
             }
             let ev = parse_event(&e);
+            playlog.note(&e);
+            if let MediaEvent::CurrentTime(ms) = &ev
+                && let Some(line) = playlog.position(clock.elapsed().as_millis() as u64, *ms)
+            {
+                crate::log(&line);
+            }
             match &ev {
                 MediaEvent::LoadCompleted => {
                     if load == Load::Loading {
@@ -426,6 +436,10 @@ fn run(app_id: String, window_id: String, net: Net, cmds: Receiver<Cmd>, status:
                 }
             }
         }
+        let runs = load == Load::Started && !clip && status.lock().unwrap().state == "spiller";
+        if let Some(line) = playlog.tick(clock.elapsed().as_millis() as u64, runs) {
+            crate::log(&line);
+        }
         let first = match cmds.recv_timeout(Duration::from_millis(20)) {
             Ok(c) => c,
             Err(mpsc::RecvTimeoutError::Timeout) => continue,
@@ -440,6 +454,8 @@ fn run(app_id: String, window_id: String, net: Net, cmds: Receiver<Cmd>, status:
             match cmd {
                 Cmd::Quit => break 'outer,
                 Cmd::Stop => {
+                    playlist_watch.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    playlog.reset();
                     if let Some(t) = sub.take() {
                         luna.cancel(t);
                     }
@@ -536,6 +552,8 @@ fn run(app_id: String, window_id: String, net: Net, cmds: Receiver<Cmd>, status:
                     };
                     live_load = live;
                     position_seen = false;
+                    playlist_watch.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    playlog.reset();
                     clip = matches!(cmd, Cmd::PlayClip { .. });
                     set(&status, |s| {
                         s.state = "indlæser".into();
@@ -637,10 +655,14 @@ fn run(app_id: String, window_id: String, net: Net, cmds: Receiver<Cmd>, status:
                     }
                     load = Load::Loading;
                     media_id = Some(id);
+                    if live && !adaptive {
+                        crate::playlog::watch_playlist(net.clone(), uri.clone(), playlist_watch.clone());
+                    }
                 }
             }
         }
     }
+    playlist_watch.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     if let Some(id) = media_id.take() {
         unload(&id);
     }

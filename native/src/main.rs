@@ -22,6 +22,7 @@ mod lifecycle;
 mod luna;
 mod media;
 mod misc;
+mod playlog;
 mod preview;
 mod shell;
 mod sdl;
@@ -33,6 +34,7 @@ use std::io::Write;
 use std::time::Instant;
 
 const LOG: &str = "/tmp/kanal-tv.log";
+const LOG_BEFORE: &str = "/tmp/kanal-tv.previous.log";
 
 pub fn log(line: &str) {
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(LOG) {
@@ -65,7 +67,8 @@ fn main() {
         }
         return;
     }
-    let _ = std::fs::remove_file(LOG);
+    // The last run's log is kept beside this one: a stuck picture is often followed by a restart
+    let _ = std::fs::rename(LOG, LOG_BEFORE);
     log(&format!("start {} APPID={:?}", env!("CARGO_PKG_VERSION"), std::env::var("APPID").ok()));
     // Which scrub preview decoder this build has (package.ts reads its tag in the binary)
     log(kanal_core::h264::banner());

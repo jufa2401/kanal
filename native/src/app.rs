@@ -45,6 +45,8 @@ const IMAGE_CAP: usize = 64 * 1024 * 1024;
 const SECTION_WAIT: Duration = Duration::from_millis(250);
 /// A live event's channel opens this long before it starts
 const EVENT_EARLY_MS: i64 = 15 * 60 * 1000;
+/// A failed fetch of the channel list is tried again after this
+const CHANNELS_AGAIN: Duration = Duration::from_secs(30);
 
 /// The web app's menu is Forside, Live, Kategorier, Børn, Søg; Guide, Konto and Indstillinger are this app's own sections
 const SECTIONS: [(&str, &str); 8] = [
@@ -105,6 +107,8 @@ pub struct App {
     pending_section: Option<(&'static str, Instant)>,
     live: LiveState,
     channels: Pending<Vec<Channel>>,
+    /// When DR did not give the channel list (`channels_due`)
+    channels_failed: Option<Instant>,
     media: Media,
     /// The live data and the stream, shared by the Live section, the guide and the full-screen player
     hub: Hub,
@@ -147,6 +151,12 @@ pub struct App {
     _keep_alive: KeepAlive,
 }
 
+/// Whether the channel list is fetched again after a failure (DR did not answer; for a network that was away,
+/// `network_back` does it at once)
+fn channels_due(failed: Option<Instant>, waiting: bool, now: Instant) -> bool {
+    !waiting && failed.is_some_and(|at| now.saturating_duration_since(at) >= CHANNELS_AGAIN)
+}
+
 impl App {
     fn new(env: &mut Env, media: Media) -> App {
         let sections = SECTIONS.iter().map(|&(id, label)| Section { id, label }).collect();
@@ -175,6 +185,7 @@ impl App {
             pending_section: None,
             live: LiveState::default(),
             channels,
+            channels_failed: None,
             media,
             hub: LiveHub::shared(Some(crate::api::store::global())),
             shell: Shell::new(APP_ID),
@@ -982,6 +993,7 @@ impl App {
         self.personal(env);
         match self.channels.poll() {
             Some(Ok(c)) => {
+                self.channels_failed = None;
                 crate::log(&format!("channels: {}", c.iter().map(|c| c.title.as_str()).collect::<Vec<_>>().join(", ")));
                 self.live.channels = c;
                 self.sync_video();
@@ -990,8 +1002,12 @@ impl App {
             Some(Err(e)) => {
                 crate::log(&format!("channels: {e}"));
                 self.live.error = e;
+                self.channels_failed = Some(Instant::now());
             }
             None => {}
+        }
+        if channels_due(self.channels_failed, self.channels.waiting(), Instant::now()) {
+            self.channels = env.jobs.run(|net: &Net| dr::channels(net));
         }
         self.live.status = self.media.status();
         // The network coming and going (the TV's connection manager) and the screensaver's answer (shell.rs)
@@ -1177,4 +1193,19 @@ pub fn run() -> Result<(), String> {
         (sdl.quit)();
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_channel_list_is_fetched_again_after_half_a_minute() {
+        let t = Instant::now();
+        let after = |s| t + Duration::from_secs(s);
+        assert!(!channels_due(None, false, after(60)), "it came");
+        assert!(!channels_due(Some(t), false, after(29)));
+        assert!(channels_due(Some(t), false, after(30)));
+        assert!(!channels_due(Some(t), true, after(60)), "under way");
+    }
 }

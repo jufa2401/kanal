@@ -683,6 +683,13 @@ impl Auth {
         );
         match reply {
             Ok(oidc) => {
+                // The old login token may be used up now: the new one is kept also when the exchange fails
+                if let Some(fresh) = oidc["refresh_token"].as_str().filter(|r| !r.is_empty())
+                    && let Some(s) = self.session()
+                    && s.refresh_token != fresh
+                {
+                    self.keep(Session { refresh_token: fresh.to_string(), ..s });
+                }
                 if let Err(e) = self.exchange(&oidc, true) {
                     crate::log(&format!("auth: exchange: {}", e.message));
                 }
@@ -939,6 +946,19 @@ mod tests {
         let again = rig_with(r.store);
         assert_eq!(again.auth.profile_token().as_deref(), Some("prof-tok"));
         assert_eq!(again.auth.session().unwrap().refresh_token, "rt-new");
+    }
+
+    #[test]
+    fn a_renewed_login_token_is_kept_when_the_exchange_fails() {
+        let r = rig();
+        logged_in(&r, true);
+        r.http.on(Method::Post, &format!("{OIDC}/token"), Ok(OIDC_TOKENS));
+        r.http.on(Method::Post, &format!("{API}/authorization/exchange"), Err(err(503, "")));
+        r.auth.renew();
+        // The old one may be used up: the next renewal needs the new one, also after a restart
+        assert_eq!(r.auth.session().unwrap().refresh_token, "rt-new");
+        assert_eq!(r.auth.profile_token().as_deref(), Some("prof-1"));
+        assert_eq!(rig_with(r.store).auth.session().unwrap().refresh_token, "rt-new");
     }
 
     #[test]

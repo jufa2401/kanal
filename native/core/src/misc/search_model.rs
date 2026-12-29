@@ -15,6 +15,8 @@ use crate::osk::{self, Nav, NavResult, Osk, OskAction};
 /// Search delay after the last key. Moving to the next key takes longer, so each letter is searched; a cached term
 /// shows at once
 pub const SEARCH_MS: u64 = 150;
+/// A search that failed runs again after this (the network may be back)
+pub const SEARCH_AGAIN_MS: u64 = 30_000;
 /// DR searches from two characters on
 pub const MIN_CHARS: usize = 2;
 
@@ -177,6 +179,8 @@ pub struct SearchModel {
     asked: u64,
     /// When the pending search is due, and for what
     due: Option<(u64, String)>,
+    /// The search that failed last, and when it runs again (set at the first `poll` after the failure)
+    failed: Option<(Option<u64>, String)>,
     voice: bool,
 }
 
@@ -193,6 +197,7 @@ impl SearchModel {
             has_focus: true,
             asked: 0,
             due: None,
+            failed: None,
             voice,
         };
         m.show_letters();
@@ -368,6 +373,7 @@ impl SearchModel {
     pub fn set_text(&mut self, text: String, now_ms: u64, kept: &dyn Fn(&str) -> bool) {
         self.text = text;
         self.due = None;
+        self.failed = None;
         let term = self.text.trim().to_string();
         if term.encode_utf16().count() < MIN_CHARS {
             // Anything asked before is out of date
@@ -389,11 +395,12 @@ impl SearchModel {
 
     /// The search to run now, if the debounce has run out. Marks the status "Søger …".
     pub fn poll(&mut self, now_ms: u64) -> Option<Ask> {
-        match &self.due {
-            Some((at, _)) if now_ms >= *at => {}
+        let again = self.failed.as_mut().is_some_and(|(at, _)| now_ms >= *at.get_or_insert(now_ms + SEARCH_AGAIN_MS));
+        let term = match &self.due {
+            Some((at, _)) if now_ms >= *at => self.due.take()?.1,
+            _ if again => self.failed.take()?.1,
             _ => return None,
-        }
-        let (_, term) = self.due.take()?;
+        };
         self.asked += 1;
         self.status = STATUS_SEARCHING.to_string();
         Some(Ask { term, seq: self.asked })
@@ -410,7 +417,10 @@ impl SearchModel {
                 self.status = if rows.is_empty() { status_no_results(&ask.term) } else { String::new() };
                 self.set_rows(rows);
             }
-            Err(_) => self.status = STATUS_FAILED.to_string(),
+            Err(_) => {
+                self.status = STATUS_FAILED.to_string();
+                self.failed = Some((None, ask.term.clone()));
+            }
         }
         true
     }
@@ -550,6 +560,18 @@ mod tests {
         let ask = m.poll(500).unwrap();
         assert!(m.deliver(&ask, Err("offline".into())));
         assert_eq!(m.status(), "Søgningen virker ikke lige nu. Tjek netværket.");
+        // The network may be back: the same search again after half a minute, once per failure
+        assert_eq!((m.poll(6000), m.next_due()), (None, None));
+        assert_eq!(m.poll(35_999), None);
+        let again = m.poll(36_000).unwrap();
+        assert_eq!(again.term, ask.term);
+        assert_eq!(m.poll(80_000), None, "under way");
+        // Other text meanwhile: that is searched, not the failed one
+        m.deliver(&again, Err("offline".into()));
+        assert_eq!(m.poll(80_000), None);
+        m.set_text("matador".into(), 81_000, &never);
+        assert_eq!(m.poll(81_150).map(|a| a.term), Some("matador".into()));
+        assert_eq!(m.poll(200_000), None);
     }
 
     #[test]

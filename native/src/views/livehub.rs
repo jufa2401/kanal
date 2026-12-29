@@ -218,6 +218,11 @@ impl Tuner {
         self.playing.is_some() && !self.gave_up && now.saturating_sub(self.sent_ms) >= RUN_GATE_MS && st.state == "spiller" && st.picture_ms.is_some()
     }
 
+    /// Channel `index` is the one loaded, and the user holds it (⏸)
+    fn held(&self, index: usize, st: &Status, now: u64) -> bool {
+        self.playing == Some(index) && now.saturating_sub(self.sent_ms) >= RUN_GATE_MS && (st.paused || st.state == "pause")
+    }
+
     /// The media server's status as the live guard reads it. The status is stale for a moment after a load (the
     /// media thread is still unloading the last one): loading until then.
     fn picture(&self, st: &Status, now: u64) -> Picture {
@@ -488,7 +493,13 @@ impl LiveHub {
 
     // ---- playback
 
+    /// The channel plays: a preview, a zap, the player opened. A channel that was paused in the player and then left
+    /// starts again at the live edge (as ▶ does), else its preview and the player stood still without a word
     pub fn tune(&mut self, ctx: &mut Ctx, index: usize) {
+        if self.tuner.held(index, &ctx.live.status, self.mono()) {
+            self.retune(ctx, index);
+            return;
+        }
         if let Some(cmd) = self.tuner.tune(&self.data, index, &live_wishes(), self.mono()) {
             crate::log(&format!("zap: {}", self.data.channels[index].title));
             ctx.media(cmd);
@@ -808,6 +819,18 @@ mod tests {
         assert!(t.running(&st, 1300));
         assert!(!t.running(&status("spiller", None, ""), 1300), "no picture yet");
         assert!(!t.running(&status("indlæser", Some(900), ""), 1300));
+    }
+
+    #[test]
+    fn a_held_channel_is_told_from_one_that_runs() {
+        let d = data();
+        let mut t = Tuner::new();
+        t.tune(&d, 0, &lp::Wishes::default(), 1000);
+        let paused = Status { paused: true, ..playing_at(3000) };
+        assert!(t.held(0, &paused, 5000) && t.held(0, &status("pause", Some(1), ""), 5000));
+        assert!(!t.held(0, &playing_at(3000), 5000));
+        assert!(!t.held(1, &paused, 5000), "another channel is loaded anyway");
+        assert!(!t.held(0, &paused, 1100), "the status of what played before");
     }
 
     #[test]

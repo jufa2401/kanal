@@ -27,7 +27,7 @@ pub enum Seen {
 pub fn seen(w: Option<&Watched>, duration_s: f64) -> Seen {
     match w {
         Some(w) if w.is_fully_watched => Seen::Done,
-        Some(w) if duration_s > 0.0 && w.position > duration_s - END_MARGIN_S => Seen::Done,
+        Some(w) if w.position > 0.0 && duration_s > 0.0 && w.position > duration_s - END_MARGIN_S => Seen::Done,
         Some(w) if w.position > 0.0 => Seen::Partly(vod::progress(Some(w), duration_s).unwrap_or(0.0) as f32),
         _ => Seen::New,
     }
@@ -421,6 +421,9 @@ mod tests {
         assert_eq!(seen(Some(&w(10.0, true)), 1800.0), Seen::Done);
         assert_eq!(seen(Some(&w(1741.0, false)), 1800.0), Seen::Done);
         assert_eq!(seen(Some(&w(1740.0, false)), 1800.0), Seen::Partly(1740.0 / 1800.0));
+        // Shorter than the last minute's margin: marked as not seen (position 0) is new, any start is the end
+        assert_eq!(seen(Some(&w(0.0, false)), 45.0), Seen::New);
+        assert_eq!(seen(Some(&w(5.0, false)), 45.0), Seen::Done);
     }
 
     #[test]

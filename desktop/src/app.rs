@@ -51,6 +51,18 @@ const VOLUME_OSD_MS: u64 = 1200;
 /// A press held this long on a tile is the right-click (the info panel)
 const LONG_PRESS_MS: u64 = 500;
 
+/// DR sends other pages after a login or logout: the catalogue's sections are built when they are next shown. The current
+/// one is built here when pages cover it (`covered`), as going back to it does not build it.
+fn forget_catalogue(roots: &mut [Option<Box<dyn Screen>>], current: Section, covered: bool) {
+    for s in [Section::Forside, Section::Kategorier, Section::Born] {
+        if s != current {
+            roots[s.index()] = None;
+        } else if covered {
+            roots[s.index()] = Some(section_screen(s));
+        }
+    }
+}
+
 /// The section's own screen
 fn section_screen(s: Section) -> Box<dyn Screen> {
     match s {
@@ -491,11 +503,7 @@ impl KanalApp {
         if session::logged_in() {
             let _ = self.jobs.run(|_| playstate::sync_watched());
         }
-        for s in [Section::Forside, Section::Kategorier, Section::Born] {
-            if s != self.section {
-                self.roots[s.index()] = None;
-            }
-        }
+        forget_catalogue(&mut self.roots, self.section, !self.stack.is_empty());
         // Logged in from the login page on top: back to where the user was
         if session::logged_in() && self.login_page.is_some_and(|i| i + 1 == self.stack.len()) {
             self.login_page = None;
@@ -1218,8 +1226,41 @@ impl Render for KanalApp {
 
 #[cfg(test)]
 mod tests {
-    use super::channel_id_of;
+    use super::{Section, channel_id_of, forget_catalogue};
+    use crate::nav::Key;
+    use crate::screens::{Env, Screen};
+    use crate::ui::Ui;
+    use gpui_kit::{AnyElement, IntoElement};
     use kanal_core::api::catalog::Item;
+
+    /// What an earlier login left on a section
+    struct Old;
+
+    impl Screen for Old {
+        fn path(&self) -> Option<&str> {
+            Some("old")
+        }
+        fn update(&mut self, _env: &mut Env) -> bool {
+            false
+        }
+        fn key(&mut self, _key: Key, _env: &mut Env) -> bool {
+            false
+        }
+        fn click(&mut self, _row: usize, _col: usize, _double: bool, _env: &mut Env) {}
+        fn render(&mut self, _ui: &mut Ui) -> AnyElement {
+            gpui_kit::div().into_any_element()
+        }
+    }
+
+    #[test]
+    fn a_new_login_builds_the_catalogue_again_also_under_the_login_page() {
+        let old = |r: &[Option<Box<dyn Screen>>], s: Section| r[s.index()].as_ref().map(|s| s.path() == Some("old"));
+        let mut roots: Vec<Option<Box<dyn Screen>>> = Section::ALL.iter().map(|_| Some(Box::new(Old) as Box<dyn Screen>)).collect();
+        forget_catalogue(&mut roots, Section::Forside, true);
+        assert_eq!(old(&roots, Section::Forside), Some(false), "the page to go back to");
+        assert_eq!(old(&roots, Section::Kategorier), None);
+        assert_eq!(old(&roots, Section::Live), Some(true));
+    }
 
     #[test]
     fn channel_ids_come_from_the_path_or_id() {

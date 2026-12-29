@@ -14,6 +14,8 @@ pub mod search;
 pub mod settings;
 pub mod shelf;
 
+use std::time::Instant;
+
 use kanal_core::api::catalog::{self, Item, Row, RowKind, Source, UserList};
 use kanal_core::api::schedules::{self, Channel, GuideCache, Programme, Schedules};
 use kanal_core::jobs::{Jobs, Pending};
@@ -327,12 +329,16 @@ pub trait Screen {
     }
 }
 
+/// What DR did not answer is asked for again after this
+pub const AGAIN_MS: u64 = 30_000;
+
 /// A row of a page: its items load on a worker when it comes near
 pub struct RowState {
     pub row: Row,
     pub items: Vec<Item>,
     pub loaded: bool,
-    pub failed: bool,
+    /// When DR did not answer (None: it did, or was not asked yet)
+    pub failed: Option<Instant>,
     /// The items are the ones stored at the last start (shown at once); DR's are fetched again
     pub stale: bool,
     job: Pending<(Row, Vec<Item>)>,
@@ -343,12 +349,12 @@ impl RowState {
         // A row that came with its items (and no further page to ask) shows at once
         let ready = !row.items.is_empty() && catalog::row_items_url(&row).is_none() && row.source == Source::List;
         let items = if ready { catalog::with_more(&row, row.items.clone()) } else { Vec::new() };
-        RowState { row, items, loaded: ready, failed: false, stale: false, job: Pending::none() }
+        RowState { row, items, loaded: ready, failed: None, stale: false, job: Pending::none() }
     }
 
     /// A row drawn from the tiles stored at the last start; `freshen` makes it fetch DR's again
     pub fn kept(row: Row, items: Vec<Item>) -> RowState {
-        RowState { row, items, loaded: true, failed: false, stale: true, job: Pending::none() }
+        RowState { row, items, loaded: true, failed: None, stale: true, job: Pending::none() }
     }
 
     /// DR's page came again with this row (same id and kind): a row of stored tiles fetches its own again, the others
@@ -357,12 +363,19 @@ impl RowState {
         self.row = row;
         if self.stale {
             self.loaded = false;
-            self.failed = false;
+            self.failed = None;
         }
     }
 
+    /// Its items are to be fetched: not yet, or again a while after a failure (the login's rows come again with the
+    /// login's changes, `refresh`)
+    fn due(&self, now: Instant) -> bool {
+        let rests = self.failed.is_some_and(|at| matches!(self.row.source, Source::User | Source::Recommendation) || now.saturating_duration_since(at).as_millis() < u128::from(AGAIN_MS));
+        !(self.loaded || rests || self.job.waiting())
+    }
+
     pub fn load(&mut self, jobs: &Jobs) {
-        if self.loaded || self.failed || self.job.waiting() {
+        if !self.due(Instant::now()) {
             return;
         }
         let row = self.row.clone();
@@ -373,7 +386,7 @@ impl RowState {
     pub fn refresh(&mut self) {
         if matches!(self.row.source, Source::User | Source::Recommendation) {
             self.loaded = false;
-            self.failed = false;
+            self.failed = None;
         }
     }
 
@@ -390,7 +403,7 @@ impl RowState {
             }
             Some(Err(e)) => {
                 eprintln!("kanal: row {}: {e}", self.row.title);
-                self.failed = true;
+                self.failed = Some(Instant::now());
                 true
             }
             None => false,

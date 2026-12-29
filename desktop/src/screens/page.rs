@@ -16,7 +16,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::clip::Clip;
-use super::{Action, Env, RowState, Screen, tile_panel};
+use super::{AGAIN_MS, Action, Env, RowState, Screen, tile_panel};
 use crate::player::VideoRect;
 use crate::nav::{GridFocus, Key, Move};
 use crate::theme;
@@ -28,6 +28,8 @@ const LOAD_AHEAD: usize = 6;
 pub struct PageScreen {
     path: String,
     job: Pending<Page>,
+    /// DR did not answer: when it is asked again (the app's clock)
+    again_at: Option<u64>,
     status: Option<String>,
     rows: Vec<RowState>,
     focus: GridFocus,
@@ -56,6 +58,7 @@ impl PageScreen {
         PageScreen {
             path: path.to_string(),
             job: Pending::none(),
+            again_at: None,
             status: Some("Henter …".into()),
             rows: Vec::new(),
             focus: GridFocus::default(),
@@ -87,7 +90,10 @@ impl PageScreen {
 
     fn load(&mut self, env: &mut Env) {
         let path = self.path.clone();
-        self.status = Some("Henter …".into());
+        if self.page.is_none() {
+            self.status = Some("Henter …".into());
+        }
+        self.again_at = None;
         self.job = env.jobs.run(move |net| catalog::get_page(net, &path));
     }
 
@@ -246,6 +252,7 @@ impl Screen for PageScreen {
             }
             Some(Err(e)) => {
                 eprintln!("kanal: page {}: {e}", self.path);
+                self.again_at = Some(env.mono_ms + AGAIN_MS);
                 if self.page.is_none() {
                     if self.last_start.is_some() {
                         self.draw_kept();
@@ -256,6 +263,9 @@ impl Screen for PageScreen {
                 }
             }
             None => {}
+        }
+        if self.again_at.is_some_and(|at| env.mono_ms >= at) {
+            self.load(env);
         }
         let near = self.focus.row + LOAD_AHEAD;
         for (i, r) in self.rows.iter_mut().enumerate() {
@@ -413,9 +423,11 @@ mod tests {
     // Not `super::*`: gpui's glob export has its own `test` attribute
     use super::PageScreen;
     use super::rows_near_view;
-    use crate::screens::Screen;
+    use crate::screens::{Env, Live, RowState, Screen, Video};
     use kanal_core::api::catalog::{Item, Page, Row, RowKind, Source, UserList};
     use kanal_core::api::kept::{KEEP_ROWS, Kept};
+    use kanal_core::jobs::Jobs;
+    use kanal_core::net::Net;
 
     fn item(id: &str) -> Item {
         Item { id: id.into(), kind: "episode".into(), title: format!("Titel {id}"), path: format!("/episode/x_{id}"), ..Default::default() }
@@ -495,6 +507,32 @@ mod tests {
         again.render_page(back.page, Some(back.items));
         assert_eq!(again.lengths(), [1, 2]);
         assert_eq!(again.rows[0].items[0].title, "Titel a");
+    }
+
+    #[test]
+    fn a_page_and_a_row_that_did_not_come_are_fetched_again() {
+        // No workers: every job is lost
+        let (jobs, mut video, mut live) = (Jobs::new(Net::new(), 0), Video::default(), Live::default());
+        let mut env = Env { jobs: &jobs, video: &mut video, live: &mut live, actions: Vec::new(), now_ms: 0, mono_ms: 1000 };
+        let mut s = PageScreen::new("/");
+        s.load(&mut env);
+        // The page of the last start shows; DR's fails
+        s.render_page(page(vec![list_row("r1")]), Some(vec![Some(vec![item("a")])]));
+        s.update(&mut env);
+        assert!(!s.job.waiting() && s.status.is_none());
+        env.mono_ms = 31_000;
+        s.update(&mut env);
+        assert!(s.job.waiting() && s.status.is_none(), "again, the kept page stays");
+
+        let mut r = RowState::new(list_row("r1"));
+        r.load(&jobs);
+        assert!(r.update(), "failed");
+        let now = std::time::Instant::now();
+        assert!(!r.due(now));
+        assert!(r.due(now + std::time::Duration::from_secs(31)));
+        // The login's rows come again with the login's changes
+        r.row.source = Source::User;
+        assert!(!r.due(now + std::time::Duration::from_secs(31)));
     }
 
     #[test]

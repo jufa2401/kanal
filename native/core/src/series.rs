@@ -368,6 +368,14 @@ impl SeasonPick {
         true
     }
 
+    /// DR did not give the season asked for: it is asked for again after `jobs::RETRY`, unless the focus has moved on
+    /// (that season's own wait is then running). Without this its tab stood over another season's episodes for good
+    pub fn failed(&mut self, now: u64) {
+        if self.due.is_none() {
+            self.due = Some(now + crate::jobs::RETRY.as_millis() as u64);
+        }
+    }
+
     /// The tab to fetch, once the wait is over (running over the tabs fetches only the last one)
     pub fn poll(&mut self, now: u64) -> Option<usize> {
         match self.due {
@@ -657,5 +665,20 @@ mod tests {
         // A season already kept shows at once
         assert!(p.select(2, 4, 2000, true));
         assert_eq!(p.poll(2000), Some(2));
+    }
+
+    #[test]
+    fn a_season_dr_did_not_give_is_asked_for_again_later() {
+        let mut p = SeasonPick::default();
+        assert!(p.select(1, 4, 0, false));
+        assert_eq!(p.poll(300), Some(1));
+        p.failed(1000);
+        assert_eq!(p.poll(30_999), None);
+        assert_eq!(p.poll(31_000), Some(1));
+        // The focus has moved on: that season's wait is the one that counts
+        assert!(p.select(2, 4, 40_000, false));
+        p.failed(40_100);
+        assert_eq!(p.poll(40_300), Some(2));
+        assert_eq!(p.poll(90_000), None);
     }
 }

@@ -210,6 +210,8 @@ pub struct DetailView {
     prepare: PrepareTimer,
     prepare_job: Pending<()>,
     prefetch_seasons: Vec<Pending<()>>,
+    /// The tab whose neighbours were asked for (once each time the focus comes to rest there, whatever DR answered)
+    prefetched: Option<usize>,
     started: bool,
     /// LIST, and the button next to Afspil: put it on Min liste
     actions: ListActions,
@@ -260,6 +262,7 @@ impl DetailView {
             prepare: PrepareTimer::default(),
             prepare_job: Pending::none(),
             prefetch_seasons: Vec::new(),
+            prefetched: None,
             started: false,
             actions: ListActions::default(),
             list_button: None,
@@ -669,13 +672,18 @@ impl View for DetailView {
                 let (path, k) = (s.path.clone(), i);
                 self.season_pending = ctx.jobs.run(move |net| catalog::get_page(net, &path).map(|p| (k, p)));
             }
-        if let Some(Ok((k, page))) = self.season_pending.poll() {
+        match self.season_pending.poll() {
             // Only the season the tabs still rest on
-            if k == self.pick.index {
+            Some(Ok((k, page))) if k == self.pick.index => {
                 self.set_episodes(ctx, page.episodes, "");
                 self.mark();
                 ctx.animate(Duration::from_millis(300));
             }
+            Some(Err(e)) => {
+                crate::log(&format!("detail {}: season: {e}", self.path));
+                self.pick.failed(now);
+            }
+            _ => {}
         }
         if self.prepare.poll(now) {
             self.prepare_now(ctx);
@@ -699,7 +707,8 @@ impl View for DetailView {
             e.update(ctx);
         }
         // The season tabs' neighbours fetched ahead once the focus rests on them
-        if self.zone == Zone::Seasons && self.pick.due.is_none() && self.prefetch_seasons.is_empty() {
+        if self.zone == Zone::Seasons && self.pick.due.is_none() && self.prefetched != Some(self.pick.index) {
+            self.prefetched = Some(self.pick.index);
             for i in [self.pick.index.wrapping_sub(1), self.pick.index + 1] {
                 if let Some(s) = self.seasons.get(i) {
                     let path = s.path.clone();

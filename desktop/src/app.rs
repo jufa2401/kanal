@@ -595,7 +595,7 @@ impl KanalApp {
         }
         changed |= self.images.drain();
         // A failed picture due again: drawing asks for it
-        changed |= self.images.retry_in().is_some_and(|d| d.is_zero());
+        changed |= self.images.retry_due(Instant::now());
         let now_ms = danish_time::now_ms();
         changed |= self.live.tick(&self.jobs, now_ms);
         let mut actions = Vec::new();

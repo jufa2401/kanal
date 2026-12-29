@@ -89,6 +89,8 @@ pub struct Images {
     requested: HashSet<String>,
     /// Pictures whose download failed: how often, and when they may be asked for again (None: given up)
     failed: HashMap<String, (u32, Option<Instant>)>,
+    /// When `retry_due` last looked
+    retry_seen: Option<Instant>,
     frame: u64,
 }
 
@@ -114,7 +116,7 @@ impl Images {
                 }
             });
         }
-        Images { jobs: tx, done, map: HashMap::new(), requested: HashSet::new(), failed: HashMap::new(), frame: 0 }
+        Images { jobs: tx, done, map: HashMap::new(), requested: HashSet::new(), failed: HashMap::new(), retry_seen: None, frame: 0 }
     }
 
     /// The picture if it is here; else it is asked for
@@ -164,10 +166,11 @@ impl Images {
         true
     }
 
-    /// How soon a failed picture is due again (the app's timer wakes for it; None: nothing waiting)
-    pub fn retry_in(&self) -> Option<Duration> {
-        let now = Instant::now();
-        self.failed.values().filter_map(|(_, at)| *at).map(|at| at.saturating_duration_since(now)).min()
+    /// A failed picture became due again since the last call: drawing asks for it. Once per picture and try: one that is
+    /// not drawn any more (its page is gone) waits until it is, and does not have the app draw at every tick.
+    pub fn retry_due(&mut self, now: Instant) -> bool {
+        let before = self.retry_seen.replace(now);
+        self.failed.values().filter_map(|(_, at)| *at).any(|at| at <= now && before.is_none_or(|b| at > b))
     }
 
     /// A frame is about to be drawn: when there are too many pictures, the ones not drawn for longest go. A picture
@@ -671,7 +674,20 @@ mod tests {
 #[cfg(test)]
 mod image_retry_tests {
     use super::retry_after;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_picture_due_again_asks_for_one_frame() {
+        let mut images = super::Images::start(0, std::sync::Arc::new(|| {}));
+        let t = Instant::now();
+        let after = |s| t + Duration::from_secs(s);
+        assert!(!images.retry_due(t));
+        images.failed.insert("u".into(), (1, Some(after(2))));
+        assert!(!images.retry_due(after(1)));
+        assert!(images.retry_due(after(2)));
+        // Nobody draws it (its page is gone): no frame every tick from here on
+        assert!(!images.retry_due(after(3)));
+    }
 
     #[test]
     fn a_failed_picture_is_tried_again_four_times_then_left() {

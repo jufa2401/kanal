@@ -651,8 +651,10 @@ impl VodScreen {
                         self.streams = streams(version_for(pb, c), false);
                     }
                     let at = if self.sent { self.pos } else { self.start_at_s };
-                    // Paused, it stays paused
-                    self.hold |= self.paused || (self.sent && env.video.state() == PlayState::Paused);
+                    // Paused by the viewer, it stays paused (`fail` pauses too; a stream on its way has its own `hold`)
+                    if !self.loading() {
+                        self.hold = self.problem.is_empty() && (self.paused || (self.sent && env.video.state() == PlayState::Paused));
+                    }
                     self.reload_at(env, at);
                 }
                 let now = self.access;
@@ -1942,6 +1944,32 @@ mod tests {
         log.borrow_mut().clear();
         s.send_play(&mut env, "https://x/2.mp4".into());
         assert_eq!((s.start_at_s, log.borrow().contains(&PAUSE)), (150.0, false));
+    }
+
+    #[test]
+    fn a_version_picked_after_one_that_failed_plays() {
+        use kanal_core::api::playback::{Access, Version};
+        let jobs = Jobs::new(Net::new(), 0);
+        let mut live = Live::default();
+        let version = |url: &str| Version { mp4: url.into(), ..Default::default() };
+        let (mut s, mut video, log) = playing();
+        // The failure paused the old stream, the viewer did not
+        video.player = Some(Box::new(SeekLog(log.clone(), PlayState::Paused)));
+        s.playback = Some(Playback { standard: version("https://x/1.mp4"), described: version("https://x/3.mp4"), signed: version("https://x/2.mp4"), ..Default::default() });
+        s.access = Access::Signed;
+        let mut env = Env { jobs: &jobs, video: &mut video, live: &mut live, actions: Vec::new(), now_ms: 0, mono_ms: 10_000 };
+        s.fail(&mut env, "nej", true);
+        s.pick(&mut env, MenuId::Access(Access::Off));
+        assert!(!s.hold);
+        // Also when it is changed again before the stream is here (the old one still stands paused)
+        let (_open, job) = under_way();
+        s.prepare = job;
+        s.update(&mut env);
+        assert!(s.paused);
+        s.pick(&mut env, MenuId::Access(Access::Described));
+        log.borrow_mut().clear();
+        s.send_play(&mut env, "https://x/3.mp4".into());
+        assert!(!log.borrow().contains(&PAUSE));
     }
 
     #[test]

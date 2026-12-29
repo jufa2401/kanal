@@ -251,6 +251,7 @@ impl Player for GstPlayer {
         self.buffering_paused = false;
         if let Some(p) = &self.pipeline {
             let _ = p.set_state(gst::State::Paused);
+            self.state = paused_from(self.state);
         }
     }
 
@@ -405,6 +406,15 @@ impl Player for GstPlayer {
     }
 }
 
+/// The state once the user paused in `state`. While buffering or loading the pipeline is or becomes PAUSED without a
+/// change from Playing on the bus, so it is said here: left at Buffering, the next press would pause again.
+fn paused_from(state: PlayState) -> PlayState {
+    match state {
+        PlayState::Loading | PlayState::Buffering => PlayState::Paused,
+        other => other,
+    }
+}
+
 impl Drop for GstPlayer {
     fn drop(&mut self) {
         self.stop();
@@ -452,4 +462,17 @@ impl VideoOut for NoPicture {
     fn set_rect(&mut self, _rect: Option<VideoRect>) {}
 
     fn set_window_size(&mut self, _w: f32, _h: f32) {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pause_while_it_buffers_is_a_pause() {
+        assert_eq!(paused_from(PlayState::Buffering), PlayState::Paused);
+        assert_eq!(paused_from(PlayState::Loading), PlayState::Paused);
+        assert_eq!(paused_from(PlayState::Failed), PlayState::Failed);
+        assert_eq!(paused_from(PlayState::Ended), PlayState::Ended);
+    }
 }

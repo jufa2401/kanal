@@ -819,7 +819,8 @@ impl VodScreen {
             if let Some(s) = self.suggestion.clone() {
                 self.leave_for(env, s);
             }
-        } else if self.paused || self.ended {
+        } else if self.paused || self.ended || (self.sent && env.video.state() == PlayState::Paused) {
+            // (Paused before the first picture is not `paused` yet: it goes on as well)
             if let Some(p) = env.video.p() {
                 if self.ended {
                     p.seek(0.0, Seek::Exact);
@@ -1738,6 +1739,18 @@ mod tests {
         s.update(&mut env);
         s.update(&mut env);
         assert_eq!((s.stream_ix, s.problem.as_str()), (1, ""));
+    }
+
+    #[test]
+    fn a_pause_before_the_first_picture_can_be_undone() {
+        let jobs = Jobs::new(Net::new(), 0);
+        let mut live = Live::default();
+        let (mut s, mut video, log) = playing();
+        video.player = Some(Box::new(SeekLog(log.clone(), PlayState::Paused)));
+        s.running = false;
+        let mut env = Env { jobs: &jobs, video: &mut video, live: &mut live, actions: Vec::new(), now_ms: 0, mono_ms: 10_000 };
+        s.toggle(&mut env);
+        assert_eq!(*log.borrow(), [PLAY]);
     }
 
     #[test]

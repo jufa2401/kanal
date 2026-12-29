@@ -28,7 +28,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::clip::Clip;
-use super::{Action, Env, RowState, Screen, tile_panel, tile_panel_with};
+use super::{AGAIN_MS, Action, Env, RowState, Screen, tile_panel, tile_panel_with};
 use crate::player::VideoRect;
 use crate::nav::{GridFocus, Key, Move};
 use crate::theme;
@@ -117,6 +117,8 @@ pub struct DetailScreen {
     path: String,
     job: Pending<Page>,
     status: Option<String>,
+    /// DR did not answer: when the page is asked for again (the app's clock)
+    again_at: Option<u64>,
     item: Option<Item>,
     season: bool,
     title: String,
@@ -167,6 +169,7 @@ impl DetailScreen {
             path: path.to_string(),
             job: Pending::none(),
             status: Some("Henter …".into()),
+            again_at: None,
             item: None,
             season: false,
             title: String::new(),
@@ -530,6 +533,12 @@ impl DetailScreen {
         self.item.as_ref().map(|i| marking_buttons(i, series::watched(&i.id).as_ref())).unwrap_or_default()
     }
 
+    fn load(&mut self, env: &mut Env) {
+        self.again_at = None;
+        let path = self.path.clone();
+        self.job = env.jobs.run(move |net| catalog::get_page(net, &path));
+    }
+
     fn pick_season(&mut self, index: usize, now: u64, at_once: bool) {
         if index == self.season_index && !at_once {
             return;
@@ -548,8 +557,7 @@ impl Screen for DetailScreen {
     fn show(&mut self, env: &mut Env) {
         if !self.started {
             self.started = true;
-            let path = self.path.clone();
-            self.job = env.jobs.run(move |net| catalog::get_page(net, &path));
+            self.load(env);
         }
         // Back from the player: the bars, checks, badge and Afspil show where the user is now; the row moves to it
         // unless the focus is on it. And Min liste may have changed meanwhile.
@@ -590,10 +598,14 @@ impl Screen for DetailScreen {
             }
             Some(Err(e)) => {
                 eprintln!("kanal: detail {}: {e}", self.path);
-                self.status = Some("Kunne ikke hente programmet.".into());
+                self.status = Some("Kunne ikke hente programmet. Tryk Enter for at prøve igen.".into());
+                self.again_at = Some(env.mono_ms + AGAIN_MS);
                 changed = true;
             }
             None => {}
+        }
+        if self.again_at.is_some_and(|at| env.mono_ms >= at) {
+            self.load(env);
         }
         if let Some(due) = self.season_due
             && env.mono_ms >= due
@@ -604,11 +616,17 @@ impl Screen for DetailScreen {
                 self.season_job = env.jobs.run(move |net| catalog::get_page(net, &path).map(|p| (k, p)));
             }
         }
-        if let Some(Ok((k, page))) = self.season_job.poll()
-            && k == self.season_index
-        {
-            self.set_episodes(page.episodes, "");
-            changed = true;
+        match self.season_job.poll() {
+            Some(Ok((k, page))) if k == self.season_index => {
+                self.set_episodes(page.episodes, "");
+                changed = true;
+            }
+            Some(Err(e)) => {
+                eprintln!("kanal: detail {}: season: {e}", self.path);
+                // Its tab would stand over another season's episodes: asked for again, unless another tab was picked
+                self.season_due = self.season_due.or(Some(env.mono_ms + AGAIN_MS));
+            }
+            _ => {}
         }
         if std::mem::take(&mut self.list_recheck) && self.item.is_some() {
             self.check_list(env);
@@ -651,6 +669,10 @@ impl Screen for DetailScreen {
 
     fn key(&mut self, key: Key, env: &mut Env) -> bool {
         match key {
+            Key::Enter if self.again_at.is_some() => {
+                self.load(env);
+                true
+            }
             Key::Enter => {
                 self.activate(env);
                 true
@@ -869,11 +891,49 @@ impl Screen for DetailScreen {
 mod tests {
     // Not `super::*`: gpui's glob export has its own `test` attribute
     use super::{DetailScreen, Zone, backdrop_url, episode_start, meta_line, play_label, zones};
+    use crate::nav::Key;
+    use crate::screens::{AGAIN_MS, Env, Live, Screen, Video};
+    use kanal_core::jobs::Jobs;
+    use kanal_core::net::Net;
     use kanal_core::trailer;
     use kanal_core::api::catalog::{Item, Page, Season};
     use kanal_core::marking::{self, Mark};
     use kanal_core::mylist::ListButton;
     use kanal_core::panel::HoldAction;
+
+    #[test]
+    fn a_page_or_a_season_dr_did_not_give_is_asked_for_again() {
+        // Without workers every job is lost at once
+        let (jobs, mut video, mut live) = (Jobs::new(Net::new(), 0), Video::default(), Live::default());
+        macro_rules! env {
+            ($at:expr) => {
+                &mut Env { jobs: &jobs, video: &mut video, live: &mut live, actions: Vec::new(), now_ms: 0, mono_ms: $at }
+            };
+        }
+        let mut d = DetailScreen::new("/x");
+        d.show(env!(0));
+        d.update(env!(100));
+        assert_eq!(d.again_at, Some(100 + AGAIN_MS));
+        assert!(!d.job.waiting() && d.status.as_deref().unwrap_or("").starts_with("Kunne ikke"));
+        d.update(env!(99 + AGAIN_MS));
+        assert!(!d.job.waiting());
+        d.update(env!(100 + AGAIN_MS));
+        assert!(d.job.waiting() && d.again_at.is_none());
+        d.update(env!(200 + AGAIN_MS));
+        assert!(!d.job.waiting() && d.key(Key::Enter, env!(300 + AGAIN_MS)) && d.job.waiting(), "Enter asks at once");
+        // A season's tab: again later, but not when another one was picked meanwhile
+        let mut d = DetailScreen::new("/x");
+        d.seasons = vec![Season::default(), Season { path: "/s/2".into(), ..Default::default() }];
+        d.pick_season(1, 1000, true);
+        d.update(env!(1000));
+        assert_eq!(d.season_due, Some(1000 + AGAIN_MS));
+        d.update(env!(1000 + AGAIN_MS));
+        assert_eq!(d.season_due, Some(1000 + 2 * AGAIN_MS));
+        d.season_job = jobs.run(|_| Err("no answer".into()));
+        d.season_due = Some(5);
+        d.update(env!(1));
+        assert_eq!(d.season_due, Some(5));
+    }
 
     #[test]
     fn zones_top_to_bottom() {

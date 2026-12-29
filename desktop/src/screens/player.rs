@@ -1418,11 +1418,17 @@ impl Screen for VodScreen {
             self.commit_scrub(env, cmd != Remote::Pause);
             return true;
         }
-        let playing = self.sent && self.running && !self.paused && !self.ended && self.problem.is_empty();
+        // Playing, or loading and about to
+        let going = self.sent && !self.paused && !self.ended && self.problem.is_empty() && env.video.state() != PlayState::Paused;
         match cmd {
-            Remote::Play if playing => {}
-            Remote::Pause if !playing => {}
-            Remote::Play | Remote::Pause | Remote::Toggle => self.toggle(env),
+            Remote::Play if going => {}
+            Remote::Pause if !going => {}
+            Remote::Pause => {
+                // In the credits a pause is no yes to the title on offer, as `toggle` takes it
+                self.hide_end_card();
+                self.toggle(env);
+            }
+            Remote::Play | Remote::Toggle => self.toggle(env),
             Remote::SkipForward(s) => self.skip(env, s),
             Remote::SkipBackward(s) => self.skip(env, -s),
             Remote::NextTrack if self.next.is_some() => self.play_next(env),
@@ -1846,6 +1852,39 @@ mod tests {
         let (mut idle, _, _) = playing();
         idle.sent = false;
         assert_eq!(idle.now_playing(env.live, 0), None);
+    }
+
+    #[test]
+    fn remote_play_and_pause_while_the_title_loads() {
+        let jobs = Jobs::new(Net::new(), 0);
+        let mut live = Live::default();
+        let (mut s, mut video, log) = playing();
+        video.player = Some(Box::new(SeekLog(log.clone(), PlayState::Loading)));
+        s.running = false;
+        let mut env = Env { jobs: &jobs, video: &mut video, live: &mut live, actions: Vec::new(), now_ms: 0, mono_ms: 10_000 };
+        assert!(s.remote(Remote::Play, &mut env));
+        assert_eq!(log.borrow().len(), 0, "it plays as soon as it can already");
+        assert!(s.remote(Remote::Pause, &mut env));
+        assert_eq!(log.borrow_mut().drain(..).collect::<Vec<_>>(), vec![PAUSE]);
+        // Paused before the first picture: play goes on, a second pause does nothing
+        env.video.player = Some(Box::new(SeekLog(log.clone(), PlayState::Paused)));
+        assert!(s.remote(Remote::Pause, &mut env));
+        assert_eq!(log.borrow().len(), 0);
+        assert!(s.remote(Remote::Play, &mut env));
+        assert_eq!(log.borrow_mut().drain(..).collect::<Vec<_>>(), vec![PLAY]);
+    }
+
+    #[test]
+    fn remote_pause_in_the_credits_pauses_and_does_not_go_to_the_next_episode() {
+        let jobs = Jobs::new(Net::new(), 0);
+        let mut live = Live::default();
+        let (mut s, mut video, log) = playing();
+        s.next = Some(Item { id: "2".into(), title: "Afsnit 2".into(), ..Default::default() });
+        s.countdown.start(10_000);
+        let mut env = Env { jobs: &jobs, video: &mut video, live: &mut live, actions: Vec::new(), now_ms: 0, mono_ms: 10_000 };
+        assert!(s.remote(Remote::Pause, &mut env));
+        assert_eq!((s.item.id.as_str(), s.countdown.active()), ("1", false));
+        assert_eq!(log.borrow_mut().drain(..).collect::<Vec<_>>(), vec![PAUSE]);
     }
 
     #[test]

@@ -400,6 +400,8 @@ impl VodScreen {
         self.reporter.reset();
         self.pos = 0.0;
         self.dur = self.item.duration as f64;
+        // (Worked out again when DR has answered: a press meanwhile goes on from here)
+        self.start_at_s = self.plan().from_s;
         self.show_osd(env, false);
         eprintln!("kanal: vod {}: {}", self.item.id, self.item.title);
         let fetch_id = id.clone();
@@ -469,13 +471,17 @@ impl VodScreen {
         series::is_new_season(next, season)
     }
 
+    /// Where the title starts: at a place asked for, else where it was left
+    fn plan(&self) -> StartPlan {
+        plan_start(playstate::resume().get(&self.item.id).as_ref(), self.item.duration as f64, self.from, self.again)
+    }
+
     fn on_playback(&mut self, env: &mut Env, pb: Playback) {
         let choice = match choose(&pb, &playstate::wishes()) {
             Ok(c) => c,
             Err(f) => return self.fail(env, &f.message, f.retryable),
         };
-        let saved = playstate::resume().get(&self.item.id);
-        let plan = plan_start(saved.as_ref(), self.item.duration as f64, self.from, self.again);
+        let plan = self.plan();
         if let Some(t) = plan.toast {
             env.toast(t);
         }
@@ -1002,6 +1008,9 @@ impl VodScreen {
             }
         } else {
             self.start_at_s = target;
+            // The user's choice: it starts exactly there, also once DR has answered or after a retry
+            self.from = Some(target);
+            self.again = true;
         }
     }
 
@@ -1833,6 +1842,43 @@ mod tests {
         assert!(log.borrow().is_empty(), "nothing for the player of the title before");
         s.send_play(&mut env, "https://x/1".into());
         assert_eq!(log.borrow_mut().drain(..).collect::<Vec<_>>(), [PAUSE]);
+    }
+
+    #[test]
+    fn a_press_before_dr_answered_moves_the_resume_position() {
+        use kanal_core::api::playback::Version;
+        use kanal_core::playstate;
+        let jobs = Jobs::new(Net::new(), 0);
+        let mut live = Live::default();
+        let film = || Item { id: "early-press".into(), title: "Film".into(), duration: 3000, ..Default::default() };
+        playstate::resume().put("early-press", Watched { position: 600.0, is_fully_watched: false });
+        let answer = || Playback { standard: Version { mp4: "https://x/1.mp4".into(), ..Default::default() }, ..Default::default() };
+        let (mut s, mut video, _log) = playing();
+        let mut env = Env { jobs: &jobs, video: &mut video, live: &mut live, actions: Vec::new(), now_ms: 0, mono_ms: 10_000 };
+        // Not pressed: the resume position, and the toast says so
+        s.begin(&mut env, film(), None, false);
+        s.on_playback(&mut env, answer());
+        assert_eq!((s.start_at_s, env.actions.len()), (600.0, 1));
+        // Pressed: 10 s on from there, also when it is tried again after a failure
+        env.actions.clear();
+        s.begin(&mut env, film(), None, false);
+        s.key(Key::Right, &mut env);
+        s.on_playback(&mut env, answer());
+        assert_eq!((s.start_at_s, env.actions.len()), (610.0, 0));
+        s.fail(&mut env, "nej", true);
+        s.retry_now(&mut env);
+        s.on_playback(&mut env, answer());
+        assert_eq!(s.start_at_s, 610.0);
+        // The skip buttons too, and back to the very start
+        s.begin(&mut env, film(), None, false);
+        s.remote(Remote::SkipBackward(590.0), &mut env);
+        s.on_playback(&mut env, answer());
+        assert_eq!(s.start_at_s, 10.0);
+        // Another title starts at its own place
+        s.begin(&mut env, Item { id: "early-press-2".into(), ..film() }, None, false);
+        s.key(Key::Right, &mut env);
+        s.on_playback(&mut env, answer());
+        assert_eq!(s.start_at_s, 10.0);
     }
 
     #[test]

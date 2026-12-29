@@ -390,15 +390,17 @@ impl RowState {
         }
     }
 
-    /// Its items are to be fetched: not yet, or again a while after a failure (the login's rows come again with the
-    /// login's changes, `refresh`)
-    fn due(&self, now: Instant) -> bool {
-        let rests = self.failed.is_some_and(|at| matches!(self.row.source, Source::User | Source::Recommendation) || now.saturating_duration_since(at).as_millis() < u128::from(AGAIN_MS));
-        !(self.loaded || rests || self.job.waiting())
+    /// Its items are to be fetched: not yet, or again a while after a failure (the login's rows not while logged out:
+    /// they come with the login, `refresh`)
+    fn due(&self, now: Instant, logged_in: impl FnOnce() -> bool) -> bool {
+        if self.loaded || self.job.waiting() {
+            return false;
+        }
+        self.failed.is_none_or(|at| now.saturating_duration_since(at).as_millis() >= u128::from(AGAIN_MS) && (!matches!(self.row.source, Source::User | Source::Recommendation) || logged_in()))
     }
 
     pub fn load(&mut self, jobs: &Jobs) {
-        if !self.due(Instant::now()) {
+        if !self.due(Instant::now(), kanal_core::session::logged_in) {
             return;
         }
         let row = self.row.clone();

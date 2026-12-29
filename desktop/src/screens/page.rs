@@ -528,11 +528,16 @@ mod tests {
         r.load(&jobs);
         assert!(r.update(), "failed");
         let now = std::time::Instant::now();
-        assert!(!r.due(now));
-        assert!(r.due(now + std::time::Duration::from_secs(31)));
-        // The login's rows come again with the login's changes
-        r.row.source = Source::User;
-        assert!(!r.due(now + std::time::Duration::from_secs(31)));
+        let later = now + std::time::Duration::from_secs(31);
+        assert!(!r.due(now, || true));
+        assert!(r.due(later, || false));
+        // The login's rows too, but not while logged out: they come with the login
+        for source in [Source::User, Source::Recommendation] {
+            r.row.source = source;
+            assert!(!r.due(now, || true));
+            assert!(r.due(later, || true));
+            assert!(!r.due(later, || false));
+        }
     }
 
     #[test]

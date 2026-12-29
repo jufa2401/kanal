@@ -337,6 +337,9 @@ struct Inner {
     /// Renewals run one at a time; a caller that waited for another's renewal does not renew again
     renew_lock: Mutex<()>,
     renewals: AtomicU64,
+    /// The tokens of an approved login whose exchange has not worked yet, with its device code: DR gives them once, and
+    /// the login page may be left and come back to meanwhile. In memory only
+    approved: Mutex<Option<(String, Value)>>,
     on_ended: Mutex<Option<Callback>>,
     clock: Box<dyn Fn() -> i64 + Send + Sync>,
     sleep: Box<dyn Fn(Duration) + Send + Sync>,
@@ -393,6 +396,7 @@ impl Auth {
                 session: Mutex::new(session),
                 renew_lock: Mutex::new(()),
                 renewals: AtomicU64::new(0),
+                approved: Mutex::new(None),
                 on_ended: Mutex::new(None),
                 clock,
                 sleep,
@@ -511,6 +515,8 @@ impl Auth {
                 body: String::new(),
             });
         };
+        // (A new code: an older one's tokens are not wanted any more)
+        *lock(&self.inner.approved) = None;
         let raw = http::post_form(&*self.inner.http, &format!("{OIDC}/device/authorize"), &[("client_id", client_id), ("scope", SCOPE)])?;
         to_device_code(&raw, self.now()).ok_or(HttpError { status: 200, url: format!("{OIDC}/device/authorize"), message: "no code".into(), body: String::new() })
     }
@@ -520,16 +526,17 @@ impl Auth {
     pub fn wait_for_login(&self, code: &DeviceCode, cancelled: &dyn Fn() -> bool) -> Result<(), LoginFailure> {
         let Some(client_id) = self.inner.client_id.as_deref() else { return Err(LoginFailure::Failed) };
         let mut interval = code.interval_ms;
-        // The login's tokens, which DR gives once
-        let mut tokens: Option<Value> = None;
         loop {
             self.nap(interval, cancelled);
             if cancelled() {
                 return Err(LoginFailure::Cancelled);
             }
             if self.now() > code.expires_at {
+                self.forget_approved(code);
                 return Err(LoginFailure::Expired);
             }
+            // (Approved already, perhaps before the page was left: DR gives the tokens once)
+            let mut tokens = lock(&self.inner.approved).as_ref().filter(|(c, _)| *c == code.device_code).map(|(_, t)| t.clone());
             if tokens.is_none() {
                 let reply = http::post_form(
                     &*self.inner.http,
@@ -537,7 +544,10 @@ impl Auth {
                     &[("grant_type", DEVICE_GRANT), ("device_code", &code.device_code), ("client_id", client_id)],
                 );
                 match reply {
-                    Ok(oidc) => tokens = Some(oidc),
+                    Ok(oidc) => {
+                        *lock(&self.inner.approved) = Some((code.device_code.clone(), oidc.clone()));
+                        tokens = Some(oidc);
+                    }
                     Err(e) => {
                         let error = if passes(&e) {
                             "network".to_string()
@@ -553,14 +563,20 @@ impl Auth {
                 }
             }
             if let Some(oidc) = &tokens {
-                match self.exchange(oidc, false) {
-                    Ok(()) if self.is_logged_in() => return Ok(()),
+                let result = match self.exchange(oidc, false) {
+                    Ok(()) if self.is_logged_in() => Ok(()),
                     // (Asked again with the same tokens)
-                    Err(e) if passes(&e) => {}
-                    _ => return Err(LoginFailure::Failed),
-                }
+                    Err(e) if passes(&e) => continue,
+                    _ => Err(LoginFailure::Failed),
+                };
+                self.forget_approved(code);
+                return result;
             }
         }
+    }
+
+    fn forget_approved(&self, code: &DeviceCode) {
+        lock(&self.inner.approved).take_if(|(c, _)| *c == code.device_code);
     }
 
     /// Sleep ms in short steps so a cancel is noticed
@@ -994,6 +1010,29 @@ mod tests {
         r.http.on(Method::Post, &exchange_url, Err(err(503, "")));
         assert_eq!(r.auth.wait_for_login(&code, &|| false), Err(LoginFailure::Expired));
         assert!(!r.auth.is_logged_in());
+    }
+
+    #[test]
+    fn an_approved_login_survives_leaving_the_page_during_trouble_at_the_exchange() {
+        let code = |id: &str| DeviceCode { device_code: id.into(), user_code: "u".into(), uri: "x".into(), uri_complete: "x".into(), expires_at: T0 + 600_000, interval_ms: 5000 };
+        let (token_url, exchange_url) = (format!("{OIDC}/token"), format!("{API}/authorization/exchange"));
+        let r = rig();
+        r.http.once(Method::Post, &token_url, Ok(OIDC_TOKENS));
+        r.http.on(Method::Post, &token_url, Err(err(400, r#"{"error":"invalid_grant"}"#)));
+        r.http.once(Method::Post, &exchange_url, Err(err(503, "")));
+        r.http.on(Method::Post, &exchange_url, Ok(EXCHANGE));
+        // The page is left once the exchange has failed
+        let http = r.http.clone();
+        let left = || http.requests().iter().any(|q| q.url == exchange_url);
+        assert_eq!(r.auth.wait_for_login(&code("d"), &left), Err(LoginFailure::Cancelled));
+        assert!(!r.auth.is_logged_in());
+        // Nothing of it in the store
+        assert!(r.store.load::<Session>(keys::SESSION).is_none());
+        // Another code has nothing to do with it; back on the page with the same one, the login goes on
+        assert_eq!(r.auth.wait_for_login(&code("other"), &|| false), Err(LoginFailure::Expired));
+        assert_eq!(r.auth.wait_for_login(&code("d"), &|| false), Ok(()));
+        assert!(r.auth.is_logged_in());
+        assert!(lock(&r.auth.inner.approved).is_none(), "used up");
     }
 
     #[test]

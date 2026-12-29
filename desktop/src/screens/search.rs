@@ -75,25 +75,33 @@ pub struct SearchScreen {
     /// The rows as items (rebuilt when the model's rows change)
     rows: Vec<(String, RowKind, Vec<Item>)>,
     focus: GridFocus,
+    /// Text was typed whose answer is not here: the rows are those of the text before it, and Enter opens none of
+    /// them unless the focus was moved to it since
+    typing: bool,
     scrolls: Scrolls,
     scroll: ScrollHandle,
 }
 
 impl SearchScreen {
     pub fn new() -> SearchScreen {
-        let mut s = SearchScreen { model: SearchModel::new(false), asked: None, rows: Vec::new(), focus: GridFocus::default(), scrolls: Scrolls::default(), scroll: ScrollHandle::new() };
+        let mut s = SearchScreen { model: SearchModel::new(false), asked: None, rows: Vec::new(), focus: GridFocus::default(), typing: false, scrolls: Scrolls::default(), scroll: ScrollHandle::new() };
         s.sync_rows();
         s
     }
 
     fn sync_rows(&mut self) {
+        let ids = |rows: &[(String, RowKind, Vec<Item>)]| rows.iter().map(|r| r.2.iter().map(|i| i.id.clone()).collect()).collect::<Vec<Vec<_>>>();
+        let before = ids(&self.rows);
         self.rows = self
             .model
             .rows()
             .iter()
             .map(|r| (r.title.clone(), if r.style == RowStyle::Text { RowKind::Text } else { RowKind::Landscape }, r.items.iter().map(item_of_result).collect()))
             .collect();
-        self.focus = GridFocus::default();
+        // The same titles: the focus stays
+        if ids(&self.rows) != before {
+            self.focus = GridFocus::default();
+        }
     }
 
     fn lengths(&self) -> Vec<usize> {
@@ -106,6 +114,17 @@ impl SearchScreen {
         self.model.set_text(text, env.mono_ms, &|t| s.is_kept(t, logged_in));
         // Letters again (fewer than two characters)
         self.sync_rows();
+        self.focus = GridFocus::default();
+        self.typing = self.model.next_due().is_some();
+    }
+
+    fn answered(&mut self, ask: &Ask, answer: Result<SearchResult, String>) -> bool {
+        let new = self.model.deliver(ask, answer);
+        if new {
+            self.typing = false;
+            self.sync_rows();
+        }
+        new
     }
 
     fn open(&mut self, env: &mut Env) {
@@ -129,10 +148,7 @@ impl Screen for SearchScreen {
         {
             let ask = ask.clone();
             self.asked = None;
-            if self.model.deliver(&ask, answer) {
-                self.sync_rows();
-                changed = true;
-            }
+            changed |= self.answered(&ask, answer);
         }
         changed
     }
@@ -146,11 +162,14 @@ impl Screen for SearchScreen {
                 true
             }
             Key::Enter => {
-                self.open(env);
+                if !self.typing {
+                    self.open(env);
+                }
                 true
             }
             Key::Left | Key::Right | Key::Up | Key::Down => match self.focus.key(key, &self.lengths()) {
                 Move::Moved => {
+                    self.typing = false;
                     let (r, c) = self.focus.get();
                     self.scroll.scroll_to_item(r);
                     self.scrolls.get(r).scroll_to_item(c);
@@ -182,6 +201,7 @@ impl Screen for SearchScreen {
             return false;
         }
         self.focus.set(row, col);
+        self.typing = false;
         true
     }
 
@@ -247,9 +267,53 @@ impl Screen for SearchScreen {
 
 #[cfg(test)]
 mod tests {
+    use super::super::{Action, Env, Live, Screen};
     use super::{letter_item, SearchScreen};
+    use crate::nav::Key;
+    use crate::screens::Video;
     use kanal_core::api::catalog::{RowKind, Source};
+    use kanal_core::api::search::{SearchItem, SearchResult};
+    use kanal_core::jobs::Jobs;
+    use kanal_core::net::Net;
     use kanal_core::misc::search_model::letters;
+
+    fn found(ids: &[&str]) -> Result<SearchResult, String> {
+        Ok(SearchResult { series: ids.iter().map(|id| SearchItem { id: id.to_string(), kind: "show".into(), title: id.to_string(), ..Default::default() }).collect(), ..Default::default() })
+    }
+
+    /// Enter right after typing: the rows on screen belong to the text before it
+    #[test]
+    fn enter_waits_for_the_answer_to_what_is_typed() {
+        let jobs = Jobs::new(Net::new(), 0);
+        let (mut video, mut live) = (Video::default(), Live::default());
+        let mut env = Env { jobs: &jobs, video: &mut video, live: &mut live, actions: Vec::new(), now_ms: 0, mono_ms: 1000 };
+        let mut s = SearchScreen::new();
+        let opened = |env: &mut Env| std::mem::take(&mut env.actions).into_iter().map(|a| match a { Action::OpenIn(i, _) => i.id, _ => "?".into() }).collect::<Vec<_>>();
+        // The letters still show
+        s.typed("matador", &mut env);
+        assert!(s.key(Key::Enter, &mut env));
+        assert!(opened(&mut env).is_empty(), "the letter A");
+        env.mono_ms = 2000;
+        let ask = s.model.poll(env.mono_ms).unwrap();
+        s.key(Key::Enter, &mut env);
+        assert!(opened(&mut env).is_empty(), "under way");
+        assert!(s.answered(&ask, found(&["matador", "b"])));
+        s.key(Key::Enter, &mut env);
+        assert_eq!(opened(&mut env), ["matador"]);
+        // A row chosen with the arrows opens though new text is being searched
+        s.typed("x", &mut env);
+        s.key(Key::Right, &mut env);
+        s.key(Key::Enter, &mut env);
+        assert_eq!(opened(&mut env), ["b"]);
+        // A failure, or the same titles again, leaves the focus where it is
+        let ask = s.model.poll(3000).unwrap();
+        assert!(s.answered(&ask, Err("offline".into())));
+        assert_eq!(s.focus.get(), (0, 1));
+        s.model.poll(3000);
+        let ask = s.model.poll(40_000).unwrap();
+        assert!(s.answered(&ask, found(&["matador", "b"])));
+        assert_eq!(s.focus.get(), (0, 1));
+    }
 
     #[test]
     fn letters_open_poster_grids_of_their_page() {

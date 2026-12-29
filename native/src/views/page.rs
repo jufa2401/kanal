@@ -8,7 +8,7 @@
 
 use crate::api::catalog::{self, Item, Page, RowKind, Source, UserList};
 use crate::api::kept::{self, KEEP_MS, KEEP_ROWS, Kept, same_ids};
-use crate::jobs::Pending;
+use crate::jobs::{Pending, ask_due};
 use crate::ui::anim::Anim;
 use crate::ui::gfx::{black, rect, rgba, scaled, white};
 use crate::ui::row::RowView;
@@ -209,6 +209,9 @@ pub struct PageView {
     path: String,
     title: String,
     pending: Pending<Page>,
+    /// When DR did not give the page: it is asked for again after a while (`ask_due`), also behind the page kept from the
+    /// last start
+    failed_at: Option<Instant>,
     status: LoadStatus,
     hero: Option<Hero>,
     rows: Vec<RowView>,
@@ -240,6 +243,7 @@ impl PageView {
             path: path.to_string(),
             title: title.to_string(),
             pending: Pending::none(),
+            failed_at: None,
             status: LoadStatus::loading(),
             hero: None,
             rows: Vec::new(),
@@ -267,7 +271,10 @@ impl PageView {
 
     fn load(&mut self, ctx: &mut Ctx) {
         let path = self.path.clone();
-        self.status = LoadStatus::loading();
+        self.failed_at = None;
+        if self.page.is_none() {
+            self.status = LoadStatus::loading();
+        }
         self.pending = ctx.jobs.run(move |net| catalog::get_page(net, &path));
     }
 
@@ -467,6 +474,7 @@ impl View for PageView {
             }
             Some(Err(e)) => {
                 crate::log(&format!("page {}: {e}", self.path));
+                self.failed_at = Some(ctx.now);
                 if self.page.is_none() {
                     if self.last_start.is_some() {
                         self.draw_kept();
@@ -477,6 +485,9 @@ impl View for PageView {
                 ctx.animate(Duration::from_millis(100));
             }
             None => {}
+        }
+        if self.failed_at.is_some() && ask_due(self.failed_at, self.pending.waiting(), ctx.now) {
+            self.load(ctx);
         }
         let mut changed = false;
         for r in &mut self.rows {
@@ -657,6 +668,13 @@ impl View for PageView {
         }
         self.load(ctx);
         true
+    }
+
+    /// (Also behind the page kept from the last start, which OK does not reload: it opens the tile)
+    fn network_back(&mut self, ctx: &mut Ctx) {
+        if self.failed_at.is_some() {
+            self.load(ctx);
+        }
     }
 }
 

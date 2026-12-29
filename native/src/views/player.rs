@@ -219,6 +219,30 @@ fn plan_start(saved: Option<&Watched>, duration_s: f64, explicit: Option<f64>, a
     StartPlan { from_s, toast: (from_s > 0.0 && !again).then(|| vod::resume_toast(from_s)) }
 }
 
+/// Where the title starts, from the key press until its stream is sent
+#[derive(Debug, Default, PartialEq)]
+struct Start {
+    /// A position asked for (None: where it was left)
+    from: Option<f64>,
+    /// `from` is taken exactly, without the toast
+    exact: bool,
+    at_s: f64,
+}
+
+impl Start {
+    /// Works out the place; asked again once DR has answered (the resume position may be newer then)
+    fn plan(&mut self, saved: Option<&Watched>, duration_s: f64) -> Option<String> {
+        let plan = plan_start(saved, duration_s, self.from, self.exact);
+        self.at_s = plan.from_s;
+        plan.toast
+    }
+
+    /// Left/Right before the stream is sent
+    fn moved(&mut self, target_s: f64) {
+        *self = Start { from: Some(target_s), exact: true, at_s: target_s };
+    }
+}
+
 /// The item after `id` in the list (an episode's season)
 fn playlist_next(list: &[Item], id: &str) -> Option<Item> {
     let i = list.iter().position(|it| it.id == id)?;
@@ -346,10 +370,8 @@ pub struct VodPlayerView {
     streams: Vec<Stream>,
     stream_ix: usize,
     prepare: Pending<Prepared>,
-    /// Where to start (seconds) and whether this is a retry (set by `begin`)
-    from: Option<f64>,
-    again: bool,
-    start_at_s: f64,
+    /// Where to start (set by `begin`)
+    start: Start,
     /// PlayVod was sent for this title
     sent: bool,
     gate: Gate,
@@ -457,9 +479,7 @@ impl VodPlayerView {
             streams: Vec::new(),
             stream_ix: 0,
             prepare: Pending::none(),
-            from: None,
-            again: false,
-            start_at_s: 0.0,
+            start: Start::default(),
             sent: false,
             gate: Gate::default(),
             stood_at_ms: 0,
@@ -524,8 +544,7 @@ impl VodPlayerView {
         let id = item.id.clone();
         self.next = playlist_next(&self.playlist, &id);
         self.item = item;
-        self.from = from;
-        self.again = again;
+        self.start = Start { from, exact: again, at_s: 0.0 };
         self.sent = false;
         self.gate = Gate::default();
         self.stood_at_ms = 0;
@@ -552,6 +571,10 @@ impl VodPlayerView {
         // The title Back left a moment ago is still loaded paused: it continues where it stood (vod-player.ts `play`)
         self.timing = Some(StartMarks { lead_ms: crate::starttiming::key_lead_ms(), begun_ms: self.now_ms, command_ms: None, prepared: crate::prefetch::prepared().ready(&id) });
         self.continuing = (from.is_none() && !again).then(|| crate::vodhold::global().take(&id, None, crate::vodhold::now_ms())).flatten().map(|p| (p, self.now_ms + CONTINUE_WAIT_MS));
+        let _ = self.start.plan(playstate::resume().get(&id).as_ref(), self.item.duration as f64);
+        if let Some((pos, _)) = self.continuing {
+            self.start.at_s = pos as f64 / 1000.0;
+        }
         self.scrub.title(ctx, None);
         self.landing = None;
         self.menu.close();
@@ -631,12 +654,11 @@ impl VodPlayerView {
             Err(f) => return self.fail(ctx, &f.message, f.retryable),
         };
         let saved = playstate::resume().get(&self.item.id);
-        let plan = plan_start(saved.as_ref(), self.item.duration as f64, self.from, self.again);
+        let toast = self.start.plan(saved.as_ref(), self.item.duration as f64);
         // (A title still loaded from a moment ago continues without the resume toast)
-        if let Some(t) = plan.toast.as_ref().filter(|_| self.continuing.is_none()) {
+        if let Some(t) = toast.as_ref().filter(|_| self.continuing.is_none()) {
             ctx.toast(t);
         }
-        self.start_at_s = plan.from_s;
         self.access = choice.access;
         self.streams = choice.streams;
         self.stream_ix = 0;
@@ -645,7 +667,7 @@ impl VodPlayerView {
         if let Some((pos, _)) = self.continuing {
             // Still loaded on the media server, paused where Back left it (vodhold.rs): play on at once
             crate::log(&format!("vod {}: continues at {pos} ms without loading", self.item.id));
-            self.start_at_s = pos as f64 / 1000.0;
+            self.start.at_s = pos as f64 / 1000.0;
             ctx.media(Cmd::Resume);
             self.sent = true;
             self.gate.sent(self.now_ms.saturating_sub(GATE_MS));
@@ -669,7 +691,7 @@ impl VodPlayerView {
     }
 
     fn send_play(&mut self, ctx: &mut Ctx, url: String) {
-        ctx.media(Cmd::PlayVod { url, start_pos: (self.start_at_s * 1000.0) as u64 });
+        ctx.media(Cmd::PlayVod { url, start_pos: (self.start.at_s * 1000.0) as u64 });
         if let Some(t) = self.timing.as_mut() {
             t.command_ms = Some(self.now_ms);
         }
@@ -687,7 +709,7 @@ impl VodPlayerView {
             self.stream_ix += 1;
             // It failed on the way: the next one goes on from there, not from where the title began
             if self.stood_at_ms > 0 {
-                self.start_at_s = self.stood_at_ms as f64 / 1000.0;
+                self.start.at_s = self.stood_at_ms as f64 / 1000.0;
             }
             self.start_stream(ctx);
         } else {
@@ -708,7 +730,7 @@ impl VodPlayerView {
 
     /// Where the picture is, for a retry there (before it began: the intended start)
     fn here(&self) -> Option<f64> {
-        if self.stood_at_ms > 0 { Some(self.stood_at_ms as f64 / 1000.0) } else { self.from }
+        if self.stood_at_ms > 0 { Some(self.stood_at_ms as f64 / 1000.0) } else { self.start.from }
     }
 
     fn retry_now(&mut self, ctx: &mut Ctx) -> bool {
@@ -722,7 +744,7 @@ impl VodPlayerView {
 
     /// Reloads the title where it stands (another access service, a stalled picture)
     fn reload_at(&mut self, ctx: &mut Ctx, seconds: f64) {
-        self.start_at_s = seconds;
+        self.start.at_s = seconds;
         self.stream_ix = 0;
         self.problem.clear();
         self.retryable = false;
@@ -822,14 +844,18 @@ impl VodPlayerView {
         let duration = self.duration_ms(&st) as f64 / 1000.0;
         self.show_osd(ctx, false);
         if !self.running {
-            let current = if self.sent { self.pos_ms(&st) as f64 / 1000.0 } else { self.start_at_s };
+            let current = if self.sent { self.pos_ms(&st) as f64 / 1000.0 } else { self.start.at_s };
             self.scrub.keys.press(self.now_ms, direction, current, duration, false);
             let target = self.scrub.keys.commit().map_or(current, |e| e.at);
             if self.sent {
                 ctx.media(Cmd::Seek((target * 1000.0) as u64));
                 self.stall.restart(self.now_ms);
             } else {
-                self.start_at_s = target;
+                self.start.moved(target);
+                // (A title still loaded from a moment ago is loaded afresh there)
+                if self.continuing.take().is_some() {
+                    ctx.media(Cmd::Stop);
+                }
             }
             return;
         }
@@ -918,7 +944,7 @@ impl VodPlayerView {
                     if let Some(pb) = &self.playback {
                         self.streams = streams(version_for(pb, c), false);
                     }
-                    let at = if self.sent { ctx.live.status.position_ms as f64 / 1000.0 } else { self.start_at_s };
+                    let at = if self.sent { ctx.live.status.position_ms as f64 / 1000.0 } else { self.start.at_s };
                     self.reload_at(ctx, at);
                 }
                 let now = self.access;
@@ -1503,6 +1529,22 @@ mod tests {
         // A new send disarms
         g.sent(8000);
         assert!(!g.armed(8001, "slut", true));
+    }
+
+    #[test]
+    fn a_press_before_dr_answered_moves_the_resume_position() {
+        let saved = Watched { position: 600.0, is_fully_watched: false };
+        let mut s = Start::default();
+        assert!(s.plan(Some(&saved), 3000.0).is_some());
+        assert_eq!(s.at_s, 600.0);
+        // Right, then DR's answer: 10 s on, and no toast about the old place
+        s.moved(610.0);
+        assert_eq!((s.plan(Some(&saved), 3000.0), s.at_s), (None, 610.0));
+        // Also when it is tried again
+        assert_eq!(s.from, Some(610.0));
+        // Close to the start or the end it is taken as it is too
+        s.moved(5.0);
+        assert_eq!((s.plan(Some(&saved), 3000.0), s.at_s), (None, 5.0));
     }
 
     #[test]

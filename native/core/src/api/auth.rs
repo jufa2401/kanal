@@ -200,6 +200,11 @@ pub enum PollStep {
     Fail(LoginFailure),
 }
 
+/// No answer, DR in trouble, or DR asking for fewer requests: the login's code and tokens are still good
+fn passes(e: &HttpError) -> bool {
+    e.status == 0 || e.status == 429 || e.status >= 500
+}
+
 /// What a token-endpoint error means while the code awaits approval. DR answers authorization_pending while
 /// waiting, and invalid_grant for a code that can no longer be used (approved with another account, used up),
 /// which needs a new code. `"network"` is what a request that got no answer is.
@@ -515,6 +520,8 @@ impl Auth {
     pub fn wait_for_login(&self, code: &DeviceCode, cancelled: &dyn Fn() -> bool) -> Result<(), LoginFailure> {
         let Some(client_id) = self.inner.client_id.as_deref() else { return Err(LoginFailure::Failed) };
         let mut interval = code.interval_ms;
+        // The login's tokens, which DR gives once
+        let mut tokens: Option<Value> = None;
         loop {
             self.nap(interval, cancelled);
             if cancelled() {
@@ -523,30 +530,34 @@ impl Auth {
             if self.now() > code.expires_at {
                 return Err(LoginFailure::Expired);
             }
-            let reply = http::post_form(
-                &*self.inner.http,
-                &format!("{OIDC}/token"),
-                &[("grant_type", DEVICE_GRANT), ("device_code", &code.device_code), ("client_id", client_id)],
-            );
-            match reply {
-                Ok(oidc) => {
-                    return match self.exchange(&oidc, false) {
-                        Ok(()) if self.is_logged_in() => Ok(()),
-                        _ => Err(LoginFailure::Failed),
-                    };
-                }
-                Err(e) => {
-                    // (DR in trouble, or asking for fewer requests: the code is still good)
-                    let error = if e.status == 0 || e.status == 429 || e.status >= 500 {
-                        "network".to_string()
-                    } else {
-                        http::error_body(&e).and_then(|b| b["error"].as_str().map(str::to_string)).unwrap_or_default()
-                    };
-                    match poll_step(&error) {
-                        PollStep::Wait => {}
-                        PollStep::Slower => interval += SLOW_DOWN_MS,
-                        PollStep::Fail(why) => return Err(why),
+            if tokens.is_none() {
+                let reply = http::post_form(
+                    &*self.inner.http,
+                    &format!("{OIDC}/token"),
+                    &[("grant_type", DEVICE_GRANT), ("device_code", &code.device_code), ("client_id", client_id)],
+                );
+                match reply {
+                    Ok(oidc) => tokens = Some(oidc),
+                    Err(e) => {
+                        let error = if passes(&e) {
+                            "network".to_string()
+                        } else {
+                            http::error_body(&e).and_then(|b| b["error"].as_str().map(str::to_string)).unwrap_or_default()
+                        };
+                        match poll_step(&error) {
+                            PollStep::Wait => {}
+                            PollStep::Slower => interval += SLOW_DOWN_MS,
+                            PollStep::Fail(why) => return Err(why),
+                        }
                     }
+                }
+            }
+            if let Some(oidc) = &tokens {
+                match self.exchange(oidc, false) {
+                    Ok(()) if self.is_logged_in() => return Ok(()),
+                    // (Asked again with the same tokens)
+                    Err(e) if passes(&e) => {}
+                    _ => return Err(LoginFailure::Failed),
                 }
             }
         }
@@ -962,6 +973,30 @@ mod tests {
     }
 
     #[test]
+    fn an_approved_login_waits_through_trouble_at_the_exchange() {
+        let code = DeviceCode { device_code: "d".into(), user_code: "u".into(), uri: "x".into(), uri_complete: "x".into(), expires_at: T0 + 60_000, interval_ms: 5000 };
+        let (token_url, exchange_url) = (format!("{OIDC}/token"), format!("{API}/authorization/exchange"));
+        let r = rig();
+        // DR gives the login's tokens once: the device code is used up then
+        r.http.once(Method::Post, &token_url, Ok(OIDC_TOKENS));
+        r.http.on(Method::Post, &token_url, Err(err(400, r#"{"error":"invalid_grant"}"#)));
+        for status in [0, 429, 503] {
+            r.http.once(Method::Post, &exchange_url, Err(err(status, "")));
+        }
+        r.http.on(Method::Post, &exchange_url, Ok(EXCHANGE));
+        assert_eq!(r.auth.wait_for_login(&code, &|| false), Ok(()));
+        let asked: Vec<bool> = r.http.requests().iter().map(|q| q.url == token_url).collect();
+        assert_eq!(asked, [true, false, false, false, false], "the tokens are asked for once");
+        assert_eq!(r.auth.session().unwrap().refresh_token, "rt-new");
+        // DR stays in trouble: until the code's time is up
+        let r = rig();
+        r.http.on(Method::Post, &token_url, Ok(OIDC_TOKENS));
+        r.http.on(Method::Post, &exchange_url, Err(err(503, "")));
+        assert_eq!(r.auth.wait_for_login(&code, &|| false), Err(LoginFailure::Expired));
+        assert!(!r.auth.is_logged_in());
+    }
+
+    #[test]
     fn a_renewed_login_token_is_kept_when_the_exchange_fails() {
         let r = rig();
         logged_in(&r, true);
@@ -1001,7 +1036,7 @@ mod tests {
         // The exchange failing, or giving no profile token, is a failure
         let r = rig();
         r.http.on(Method::Post, &token_url, Ok(OIDC_TOKENS));
-        r.http.on(Method::Post, &format!("{API}/authorization/exchange"), Err(err(500, "")));
+        r.http.on(Method::Post, &format!("{API}/authorization/exchange"), Err(err(403, "")));
         assert_eq!(r.auth.wait_for_login(&code, &|| false), Err(LoginFailure::Failed));
         r.http.on(Method::Post, &format!("{API}/authorization/exchange"), Ok("[]"));
         let r = rig();

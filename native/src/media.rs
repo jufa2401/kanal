@@ -301,6 +301,19 @@ enum Load {
     Started,
 }
 
+/// The variant of a live master for the wished quality. The masters' variants are kept, so a channel played before is
+/// not fetched again and still follows a new Kvalitet.
+fn variant_for(masters: &mut HashMap<String, Vec<hls::Variant>>, master: &str, max_height: u32, fetch: impl FnOnce() -> Option<String>) -> Option<hls::Variant> {
+    if !masters.contains_key(master) {
+        let list = hls::parse_master(&fetch()?, master);
+        if list.is_empty() {
+            return None;
+        }
+        masters.insert(master.to_string(), list);
+    }
+    hls::pick(masters.get(master)?, max_height).cloned()
+}
+
 fn run(app_id: String, window_id: String, net: Net, cmds: Receiver<Cmd>, status: Arc<Mutex<Status>>) {
     let name = format!("com.webos.media.client.kanal.{}", std::process::id());
     let luna = match Luna::new(Some(&name)) {
@@ -316,7 +329,7 @@ fn run(app_id: String, window_id: String, net: Net, cmds: Receiver<Cmd>, status:
     };
     crate::log(&format!("luna ready as {name}"));
     let mut media_id: Option<String> = None;
-    let mut variants: HashMap<String, hls::Variant> = HashMap::new();
+    let mut masters: HashMap<String, Vec<hls::Variant>> = HashMap::new();
     let unload = |id: &str| {
         let r = luna.call("luna://com.webos.media/unload", &format!("{{\"mediaId\":{}}}", json_str(id)), BUDGET);
         crate::log(&format!("unload -> {}", r.unwrap_or_else(|e| e)));
@@ -585,17 +598,7 @@ fn run(app_id: String, window_id: String, net: Net, cmds: Receiver<Cmd>, status:
                         crate::log(&format!("live: the adaptive master {target}"));
                         (target, 0, 0, 0.0)
                     } else if live {
-                        let variant = match variants.get(&target) {
-                            Some(v) => Some(v.clone()),
-                            None => net.text(&target).ok().and_then(|text| {
-                                let list = hls::parse_master(&text, &target);
-                                let v = hls::pick(&list, max_height).cloned();
-                                if let Some(v) = &v {
-                                    variants.insert(target.clone(), v.clone());
-                                }
-                                v
-                            }),
-                        };
+                        let variant = variant_for(&mut masters, &target, max_height, || net.text(&target).ok());
                         match &variant {
                             Some(v) => (v.url.clone(), v.width, v.height, v.frame_rate),
                             None => (target, 0, 0, 0.0),
@@ -671,6 +674,22 @@ fn run(app_id: String, window_id: String, net: Net, cmds: Receiver<Cmd>, status:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_channel_played_before_follows_a_new_quality() {
+        const MASTER: &str = "#EXTM3U\n\
+#EXT-X-STREAM-INF:BANDWIDTH=2000000,CODECS=\"avc1.4d401f,mp4a.40.2\",RESOLUTION=960x540\n540.m3u8\n\
+#EXT-X-STREAM-INF:BANDWIDTH=8000000,CODECS=\"avc1.64002a,mp4a.40.2\",RESOLUTION=1920x1080\n1080.m3u8\n";
+        let mut seen = HashMap::new();
+        let url = "https://x.net/dr1/master.m3u8";
+        let mut height = |max, reply: Option<&str>| variant_for(&mut seen, url, max, || reply.map(str::to_string)).map(|v| v.height);
+        // Nothing is kept of a master that did not come
+        assert_eq!(height(1080, None), None);
+        assert_eq!(height(1080, Some(MASTER)), Some(1080));
+        // Known now: not fetched again
+        assert_eq!(height(540, None), Some(540));
+        assert_eq!(height(1080, None), Some(1080));
+    }
 
     #[test]
     fn events_as_the_media_server_sends_them() {

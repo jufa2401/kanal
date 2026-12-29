@@ -114,6 +114,10 @@ pub struct GstPlayer {
     gain: f64,
     /// A flushing seek runs (until ASYNC_DONE): the pipeline passes through PAUSED, which is not the user's pause
     seeking: bool,
+    /// The pipeline has its first data; before that it takes no seek
+    prerolled: bool,
+    /// A seek asked for before the preroll (a resume position): done then
+    pending_seek: Option<(f64, Seek)>,
 }
 
 impl GstPlayer {
@@ -142,7 +146,11 @@ impl GstPlayer {
             Ok(v) => Box::new(v),
             Err(e) => Box::new(NoPicture::new(&e)),
         };
-        Ok(GstPlayer {
+        Ok(GstPlayer::with_out(out))
+    }
+
+    fn with_out(out: Box<dyn VideoOut>) -> Self {
+        GstPlayer {
             out,
             pipeline: None,
             sink: None,
@@ -156,7 +164,9 @@ impl GstPlayer {
             muted: false,
             gain: 1.0,
             seeking: false,
-        })
+            prerolled: false,
+            pending_seek: None,
+        }
     }
 
     /// The hardware decoders' ranks for the next pipeline (`decoder::hw_rank`: the Videoafkodning setting, overridden
@@ -217,13 +227,24 @@ impl GstPlayer {
 
 impl Player for GstPlayer {
     fn load(&mut self, url: &str) -> Result<(), String> {
+        self.load_at(url, 0.0)
+    }
+
+    fn load_at(&mut self, url: &str, start: f64) -> Result<(), String> {
         self.stop();
         let (pipeline, sink) = self.make_pipeline(url)?;
         self.muted = false;
         pipeline.set_property("mute", false);
         pipeline.set_property("volume", self.gain);
-        let started = pipeline.set_state(gst::State::Playing).map_err(|e| format!("cannot play: {e}"))?;
+        // With a start position it only prerolls: the seek there comes first, then it plays (`poll_events`)
+        let to = if start > 0.0 { gst::State::Paused } else { gst::State::Playing };
+        let started = pipeline.set_state(to).map_err(|e| format!("cannot play: {e}"))?;
         self.is_live = started == gst::StateChangeSuccess::NoPreroll;
+        self.prerolled = self.is_live;
+        self.pending_seek = (start > 0.0 && !self.is_live).then_some((start, Seek::Exact));
+        if self.is_live && to == gst::State::Paused {
+            pipeline.set_state(gst::State::Playing).map_err(|e| format!("cannot play: {e}"))?;
+        }
         self.target_playing = true;
         self.buffering_paused = false;
         self.seeking = false;
@@ -238,9 +259,10 @@ impl Player for GstPlayer {
 
     fn play(&mut self) {
         self.target_playing = true;
-        // Paused for buffering: it goes on by itself at 100 %
+        // Paused for buffering: it goes on by itself at 100 %; before a pending seek: after it
         if let Some(p) = &self.pipeline
             && !self.buffering_paused
+            && self.pending_seek.is_none()
         {
             let _ = p.set_state(gst::State::Playing);
         }
@@ -256,6 +278,10 @@ impl Player for GstPlayer {
     }
 
     fn seek(&mut self, to: f64, how: Seek) {
+        if self.pipeline.is_some() && !self.prerolled {
+            self.pending_seek = Some((to.max(0.0), how));
+            return;
+        }
         if let Some(p) = &self.pipeline {
             let flags = match how {
                 Seek::Fast => gst::SeekFlags::FLUSH | gst::SeekFlags::KEY_UNIT,
@@ -272,6 +298,9 @@ impl Player for GstPlayer {
     }
 
     fn position(&self) -> Option<f64> {
+        if let Some((to, _)) = self.pending_seek {
+            return Some(to);
+        }
         self.pipeline.as_ref()?.query_position::<gst::ClockTime>().map(|t| t.nseconds() as f64 / 1e9)
     }
 
@@ -311,12 +340,21 @@ impl Player for GstPlayer {
                         }
                     } else if self.buffering_paused {
                         self.buffering_paused = false;
-                        if self.target_playing {
+                        if self.target_playing && self.pending_seek.is_none() {
                             let _ = pipeline.set_state(gst::State::Playing);
                         }
                     }
                 }
-                MessageView::AsyncDone(_) if msg.src() == Some(pipeline.upcast_ref::<gst::Object>()) => self.seeking = false,
+                MessageView::AsyncDone(_) if msg.src() == Some(pipeline.upcast_ref::<gst::Object>()) => {
+                    self.seeking = false;
+                    self.prerolled = true;
+                    if let Some((to, how)) = self.pending_seek.take() {
+                        self.seek(to, how);
+                        if self.target_playing {
+                            self.play();
+                        }
+                    }
+                }
                 MessageView::StateChanged(s) if msg.src() == Some(pipeline.upcast_ref::<gst::Object>()) => match s.current() {
                     gst::State::Playing => {
                         self.state = PlayState::Playing;
@@ -403,6 +441,8 @@ impl Player for GstPlayer {
         self.target_playing = false;
         self.buffering_paused = false;
         self.seeking = false;
+        self.prerolled = false;
+        self.pending_seek = None;
     }
 }
 
@@ -474,5 +514,89 @@ mod tests {
         assert_eq!(paused_from(PlayState::Loading), PlayState::Paused);
         assert_eq!(paused_from(PlayState::Failed), PlayState::Failed);
         assert_eq!(paused_from(PlayState::Ended), PlayState::Ended);
+    }
+
+    /// No picture (a sound file has none)
+    struct NoOut;
+
+    impl VideoOut for NoOut {
+        fn make_sink(&mut self) -> Result<gst::Element, String> {
+            gst::ElementFactory::make("fakesink").property("sync", true).build().map_err(|e| e.to_string())
+        }
+        fn set_rect(&mut self, _rect: Option<VideoRect>) {}
+        fn set_window_size(&mut self, _w: f32, _h: f32) {}
+    }
+
+    /// A minute of silence: 8 kHz, 8 bit, mono
+    fn silence(name: &str) -> std::path::PathBuf {
+        let n = 60 * 8000u32;
+        let mut wav = Vec::new();
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + n).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&[1, 0, 1, 0]);
+        wav.extend_from_slice(&8000u32.to_le_bytes());
+        wav.extend_from_slice(&8000u32.to_le_bytes());
+        wav.extend_from_slice(&[1, 0, 8, 0]);
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&n.to_le_bytes());
+        wav.resize(wav.len() + n as usize, 128);
+        let path = std::env::temp_dir().join(format!("kanal-{name}-{}.wav", std::process::id()));
+        std::fs::write(&path, wav).unwrap();
+        path
+    }
+
+    /// Polls until `done` (as the app does), at most 10 s
+    fn wait(p: &mut GstPlayer, done: impl Fn(&GstPlayer) -> bool) -> bool {
+        for _ in 0..200 {
+            p.poll_events();
+            if done(p) {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        false
+    }
+
+    #[test]
+    fn a_title_starts_at_its_resume_position() {
+        gst::init().unwrap();
+        if ["playbin3", "wavparse", "autoaudiosink"].iter().any(|e| gst::ElementFactory::find(e).is_none()) {
+            eprintln!("skipped: GStreamer's plugins are not installed");
+            return;
+        }
+        let file = silence("resume");
+        let mut p = GstPlayer::with_out(Box::new(NoOut));
+        p.load_at(&format!("file://{}", file.display()), 20.0).unwrap();
+        assert!(wait(&mut p, |p| p.state() == PlayState::Playing && p.position().is_some_and(|s| s > 0.0)), "{:?} {:?}", p.state(), p.error);
+        let at = p.position().unwrap();
+        p.stop();
+        let _ = std::fs::remove_file(&file);
+        assert!((20.0..25.0).contains(&at), "at {at} s");
+    }
+
+    #[test]
+    fn a_seek_and_a_pause_before_the_first_data_are_kept() {
+        gst::init().unwrap();
+        if ["playbin3", "wavparse", "autoaudiosink"].iter().any(|e| gst::ElementFactory::find(e).is_none()) {
+            eprintln!("skipped: GStreamer's plugins are not installed");
+            return;
+        }
+        let file = silence("early");
+        let mut p = GstPlayer::with_out(Box::new(NoOut));
+        p.load_at(&format!("file://{}", file.display()), 20.0).unwrap();
+        p.seek(30.0, Seek::Exact);
+        assert_eq!(p.position(), Some(30.0));
+        p.pause();
+        assert!(wait(&mut p, |p| p.prerolled && !p.seeking), "{:?}", p.error);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        p.poll_events();
+        assert_eq!((p.state(), p.position().map(f64::round)), (PlayState::Paused, Some(30.0)), "it waits there");
+        p.play();
+        assert!(wait(&mut p, |p| p.state() == PlayState::Playing && p.position().is_some_and(|s| s > 30.0)), "{:?} {:?}", p.state(), p.error);
+        p.stop();
+        assert_eq!(p.position(), None);
+        let _ = std::fs::remove_file(&file);
     }
 }

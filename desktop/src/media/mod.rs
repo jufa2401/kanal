@@ -214,7 +214,8 @@ impl MediaSession {
             self.artwork_url = np.artwork_url.clone();
             self.artwork = None;
             self.artwork_job = Pending::none();
-            if !np.artwork_url.is_empty() {
+            // (On Linux the desktop loads the address itself)
+            if cfg!(target_os = "macos") && !np.artwork_url.is_empty() {
                 let url = np.artwork_url.clone();
                 self.artwork_job = jobs.run(move |net| {
                     let mut buf = Vec::new();

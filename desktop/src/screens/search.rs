@@ -119,9 +119,11 @@ impl SearchScreen {
     }
 
     fn answered(&mut self, ask: &Ask, answer: Result<SearchResult, String>) -> bool {
+        let found = answer.is_ok();
         let new = self.model.deliver(ask, answer);
         if new {
-            self.typing = false;
+            // (Failed: the rows are still the older text's)
+            self.typing &= !found;
             self.sync_rows();
         }
         new
@@ -305,12 +307,22 @@ mod tests {
         s.key(Key::Right, &mut env);
         s.key(Key::Enter, &mut env);
         assert_eq!(opened(&mut env), ["b"]);
-        // A failure, or the same titles again, leaves the focus where it is
+        // A failed search answers nothing: the rows are still the older text's
+        s.typed("y", &mut env);
         let ask = s.model.poll(3000).unwrap();
         assert!(s.answered(&ask, Err("offline".into())));
-        assert_eq!(s.focus.get(), (0, 1));
+        s.key(Key::Enter, &mut env);
+        assert!(opened(&mut env).is_empty(), "failed");
+        s.key(Key::Right, &mut env);
+        s.key(Key::Enter, &mut env);
+        assert_eq!(opened(&mut env), ["b"]);
+        // A failure, or the same titles again, leaves the focus where it is
         s.model.poll(3000);
-        let ask = s.model.poll(40_000).unwrap();
+        let ask = s.model.poll(33_000).unwrap();
+        assert!(s.answered(&ask, Err("offline".into())));
+        assert_eq!(s.focus.get(), (0, 1));
+        s.model.poll(33_000);
+        let ask = s.model.poll(70_000).unwrap();
         assert!(s.answered(&ask, found(&["matador", "b"])));
         assert_eq!(s.focus.get(), (0, 1));
     }

@@ -18,7 +18,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::live::{live_now_playing, stream_url, zap_target};
-use super::{Action, Env, Live, PreviewRetry, Screen, more};
+use super::{AGAIN_MS, Action, Env, Live, PreviewRetry, Screen, more};
 use crate::media::{NowPlaying, Remote};
 use crate::nav::Key;
 use crate::player::{PlayState, VideoRect};
@@ -197,8 +197,14 @@ impl Screen for GuideScreen {
             changed = true;
         }
         for g in &mut self.guides {
-            if let Some(Ok((id, list))) = g.poll() {
-                changed |= env.live.state.set_guide(&id, list);
+            match g.poll() {
+                Some(Ok((id, list))) => changed |= env.live.state.set_guide(&id, list),
+                Some(Err(e)) => {
+                    eprintln!("kanal: guide: {e}");
+                    // Asked for again soon, not in half an hour (the channels that came are cached)
+                    self.asked_at = Some(env.now_ms - HALF_HOUR + AGAIN_MS as i64);
+                }
+                None => {}
             }
         }
         self.guides.retain(|g| g.waiting());
@@ -507,7 +513,7 @@ mod tests {
     use super::{GuideScreen, HALF_HOUR, HIT_BOX, origin_for, preview_box, programme_at, slide, wants_preview};
     use crate::media::Remote;
     use crate::nav::Key;
-    use crate::screens::{Action, Env, Live, Screen, Video};
+    use crate::screens::{AGAIN_MS, Action, Env, Live, Screen, Video};
     use kanal_core::api::schedules::{Channel, Programme};
     use kanal_core::danish_time::HOUR_MS;
     use kanal_core::jobs::Jobs;
@@ -619,6 +625,12 @@ mod tests {
         s.show(&mut env);
         s.update(&mut env);
         assert_eq!(s.guides.len(), 0, "(no workers: the jobs are lost at once)");
+        // They failed: asked for again soon, not in half an hour
+        assert!(!s.guides_due(&env));
+        env.now_ms = T0 + AGAIN_MS as i64;
+        assert!(s.guides_due(&env));
+        // From here on as if they had come
+        s.asked_at = Some(T0);
         // A programme's page for five minutes: the guide stands where it was
         s.window = T0 + 3 * HOUR_MS;
         s.hide(&mut env);
@@ -634,6 +646,7 @@ mod tests {
         assert!(s.guides_due(&env));
         // Left open: again after half an hour
         s.update(&mut env);
+        s.asked_at = Some(env.now_ms);
         assert!(!s.guides_due(&env));
         env.now_ms += HALF_HOUR;
         assert!(s.guides_due(&env));

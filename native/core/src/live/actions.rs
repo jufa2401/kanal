@@ -227,6 +227,10 @@ pub fn open_event(title: &str, e: &LiveEvent, channels: &[Channel], now_ms: i64)
 /// What opening a catalogue item that is an event does (None: it is none)
 pub fn open_event_item(item: &crate::api::catalog::Item, channels: &[Channel], now_ms: i64) -> Option<EventAction> {
     let e = item.event.as_ref()?;
+    // (What search makes of a time it cannot read)
+    if e.start == i64::MAX {
+        return Some(EventAction::Toast(format!("DR siger ikke, hvornår \"{}\" sendes.", item.title)));
+    }
     // (The catalogue's `vod_id` is the recording's page path)
     let event = LiveEvent { start: e.start, end: e.end, channel_id: e.channel_id.clone(), vod_id: String::new(), vod_path: e.vod_id.clone() };
     Some(open_event(&item.title, &event, channels, now_ms))
@@ -435,6 +439,10 @@ mod tests {
         assert_eq!(at("2026-12-03T17:50:00Z"), Some(EventAction::WatchLive(1)));
         assert_eq!(at("2026-12-03T21:00:00Z"), Some(EventAction::PlayRecording { vod_id: String::new(), vod_path: "/se/testkamp_123456".into() }));
         assert_eq!(open_event_item(&Item::default(), &channels, 0), None);
+        // A search result whose time could not be read (`i64::MAX`): no made-up date
+        let unread = catalog::LiveEvent { start: i64::MAX, end: i64::MAX, channel_id: "20876".into(), vod_id: String::new() };
+        let item = Item { event: Some(unread), ..item };
+        assert_eq!(open_event_item(&item, &channels, iso("2026-12-03T10:00:00Z")), Some(EventAction::Toast("DR siger ikke, hvornår \"Testkamp\" sendes.".into())));
     }
 
     #[test]

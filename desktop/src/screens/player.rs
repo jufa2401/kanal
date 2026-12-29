@@ -669,9 +669,12 @@ impl VodScreen {
                 if !self.problem.is_empty() || !self.running {
                     let item = self.item.clone();
                     self.begin(env, item, Some(0.0), true);
-                } else if let Some(p) = env.video.p() {
-                    p.seek(0.0, Seek::Exact);
-                    p.play();
+                } else {
+                    self.seek_to_s(env, 0.0, Seek::Exact);
+                    self.hold = false;
+                    if let Some(p) = env.video.p() {
+                        p.play();
+                    }
                     self.ended_handled = false;
                 }
                 true
@@ -750,6 +753,7 @@ impl VodScreen {
         self.skip_watch.skipped();
         self.skip = None;
         self.seek_to_s(env, offer.target, Seek::Exact);
+        self.hold = false;
         if self.paused
             && let Some(p) = env.video.p()
         {
@@ -1900,7 +1904,7 @@ mod tests {
             s.send_play(&mut env, "https://x/2.mp4".into());
             assert_eq!(log.borrow().contains(&PAUSE), pause);
             // Play pressed while it is fetched: it plays
-            s.access = Access::Off;
+            (s.access, s.prepare) = (Access::Off, kanal_core::jobs::Pending::none());
             s.pick(&mut env, MenuId::Access(Access::Signed));
             if pause {
                 s.toggle(&mut env);
@@ -1909,6 +1913,35 @@ mod tests {
             s.send_play(&mut env, "https://x/2.mp4".into());
             assert!(!log.borrow().contains(&PAUSE));
         }
+    }
+
+    #[test]
+    fn start_over_and_skip_play_on_while_another_version_is_fetched() {
+        let jobs = Jobs::new(Net::new(), 0);
+        let mut live = Live::default();
+        let rig = || {
+            let (mut s, mut video, log) = playing();
+            video.player = Some(Box::new(SeekLog(log.clone(), PlayState::Paused)));
+            let (open, job) = under_way();
+            (s.paused, s.hold, s.start_at_s, s.stood_at, s.prepare) = (true, true, 100.0, 100.0, job);
+            (s, video, log, open)
+        };
+        // Paused, another version picked, then "Start forfra": from the start, playing
+        let (mut s, mut video, log, _open) = rig();
+        let mut env = Env { jobs: &jobs, video: &mut video, live: &mut live, actions: Vec::new(), now_ms: 0, mono_ms: 10_000 };
+        s.pick(&mut env, MenuId::Restart);
+        log.borrow_mut().clear();
+        s.send_play(&mut env, "https://x/2.mp4".into());
+        assert_eq!((s.start_at_s, log.borrow().contains(&PAUSE)), (0.0, false));
+        // The skip button likewise
+        let (mut s, mut video, log, _open) = rig();
+        let mut env = Env { jobs: &jobs, video: &mut video, live: &mut live, actions: Vec::new(), now_ms: 0, mono_ms: 10_000 };
+        s.playback = Some(Playback { intro: Some((95.0, 150.0)), ..Default::default() });
+        s.update(&mut env);
+        assert!(s.typed("s", &mut env));
+        log.borrow_mut().clear();
+        s.send_play(&mut env, "https://x/2.mp4".into());
+        assert_eq!((s.start_at_s, log.borrow().contains(&PAUSE)), (150.0, false));
     }
 
     #[test]

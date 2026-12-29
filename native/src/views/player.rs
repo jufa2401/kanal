@@ -685,6 +685,10 @@ impl VodPlayerView {
     fn next_stream_or_fail(&mut self, ctx: &mut Ctx, why: Failure) {
         if self.stream_ix + 1 < self.streams.len() {
             self.stream_ix += 1;
+            // It failed on the way: the next one goes on from there, not from where the title began
+            if self.stood_at_ms > 0 {
+                self.start_at_s = self.stood_at_ms as f64 / 1000.0;
+            }
             self.start_stream(ctx);
         } else {
             self.fail(ctx, &why.message, why.retryable);
@@ -1197,8 +1201,11 @@ impl View for VodPlayerView {
         self.clock_pos.update(now, st.position_ms, self.playing(&st));
         if self.sent && self.problem.is_empty() && self.gate.armed(now, &st.state, st.vod) {
             if st.state == "fejl" {
-                crate::log(&format!("vod {}: media: {}", self.item.id, st.error));
-                self.next_stream_or_fail(ctx, Failure::play());
+                // (Not again while the next stream is being prepared: the status is still the old one's failure)
+                if !self.prepare.waiting() {
+                    crate::log(&format!("vod {}: media: {}", self.item.id, st.error));
+                    self.next_stream_or_fail(ctx, Failure::play());
+                }
             } else {
                 let moving = matches!(st.state.as_str(), "spiller" | "pause" | "slut") && (st.picture_ms.is_some() || st.position_ms > 0);
                 if moving && !self.running {

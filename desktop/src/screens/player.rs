@@ -505,6 +505,10 @@ impl VodScreen {
     fn next_stream_or_fail(&mut self, env: &mut Env, why: Failure) {
         if self.stream_ix + 1 < self.streams.len() {
             self.stream_ix += 1;
+            // It failed on the way: the next one goes on from there, not from where the title began
+            if self.stood_at > 0.0 {
+                self.start_at_s = self.stood_at;
+            }
             self.start_stream(env);
         } else {
             self.fail(env, &why.message, why.retryable);
@@ -1159,7 +1163,10 @@ impl Screen for VodScreen {
                 self.quality = stats.height.map(|h| format!("{h}p")).unwrap_or_default();
             }
             if state == PlayState::Failed && gated {
-                self.next_stream_or_fail(env, Failure::play());
+                // (Not again while the next stream is being prepared: the player still shows the old one's failure)
+                if !self.prepare.waiting() {
+                    self.next_stream_or_fail(env, Failure::play());
+                }
             } else {
                 if matches!(state, PlayState::Playing | PlayState::Paused | PlayState::Ended) && !self.running && (self.pos > 0.0 || state == PlayState::Playing) {
                     self.running = true;
@@ -1609,7 +1616,7 @@ mod tests {
     use crate::screens::scrub::BarMouse;
     use crate::screens::{Env, Live, Screen, Video};
     use kanal_core::api::catalog::Item;
-    use kanal_core::api::playback::Playback;
+    use kanal_core::api::playback::{Playback, Stream, StreamKind};
     use kanal_core::jobs::Jobs;
     use kanal_core::net::Net;
     use kanal_core::vod::Watched;
@@ -1660,8 +1667,8 @@ mod tests {
         assert_eq!(keys_line(None, false, false, false, true, true, true), "Enter: afspil  ·  venstre/højre: afsnit  ·  ned: luk");
     }
 
-    /// A player that only writes down the seeks it is asked for, and play / pause as these marks
-    struct SeekLog(Rc<RefCell<Vec<(f64, Seek)>>>);
+    /// A player that only writes down the seeks it is asked for, and play / pause as these marks. Its state is `1`
+    struct SeekLog(Rc<RefCell<Vec<(f64, Seek)>>>, PlayState);
     const PLAY: (f64, Seek) = (-1.0, Seek::Fast);
     const PAUSE: (f64, Seek) = (-2.0, Seek::Fast);
 
@@ -1685,7 +1692,7 @@ mod tests {
             Some(3000.0)
         }
         fn state(&self) -> PlayState {
-            PlayState::Playing
+            self.1
         }
         fn poll_events(&mut self) -> Vec<PlayerEvent> {
             Vec::new()
@@ -1703,10 +1710,34 @@ mod tests {
     /// A screen playing at 100 s of 3000 s, its player, and what that player was asked
     fn playing() -> (VodScreen, Video, SeekCalls) {
         let log = Rc::new(RefCell::new(Vec::new()));
-        let video = Video { player: Some(Box::new(SeekLog(log.clone()))), url: Some("https://x/master.m3u8".into()), ..Video::default() };
+        let video = Video { player: Some(Box::new(SeekLog(log.clone(), PlayState::Playing))), url: Some("https://x/master.m3u8".into()), ..Video::default() };
         let mut s = VodScreen::new(Item { id: "1".into(), title: "Afsnit 1".into(), ..Default::default() }, Vec::new(), None);
         (s.sent, s.running, s.pos, s.dur) = (true, true, 100.0, 3000.0);
         (s, video, log)
+    }
+
+    #[test]
+    fn a_stream_that_fails_midway_hands_over_to_the_next_one_where_it_stood() {
+        // The only worker is held up: the next stream stays "being prepared"
+        let jobs = Jobs::new(Net::new(), 1);
+        let (_open, gate) = std::sync::mpsc::channel::<()>();
+        let _held = jobs.run(move |_| {
+            let _ = gate.recv();
+            Ok(())
+        });
+        let mut live = Live::default();
+        let (mut s, mut video, log) = playing();
+        video.player = Some(Box::new(SeekLog(log, PlayState::Failed)));
+        s.stood_at = 100.0;
+        let stream = |url: &str| Stream { url: url.into(), kind: StreamKind::Mp4, encrypted: false };
+        s.streams = vec![stream("https://x/1"), stream("https://x/2"), stream("https://x/3")];
+        let mut env = Env { jobs: &jobs, video: &mut video, live: &mut live, actions: Vec::new(), now_ms: 0, mono_ms: 10_000 };
+        s.update(&mut env);
+        assert_eq!((s.stream_ix, s.start_at_s), (1, 100.0));
+        // The old failure is not counted again meanwhile
+        s.update(&mut env);
+        s.update(&mut env);
+        assert_eq!((s.stream_ix, s.problem.as_str()), (1, ""));
     }
 
     #[test]

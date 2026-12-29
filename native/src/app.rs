@@ -137,7 +137,7 @@ pub struct App {
     start_rest: StartRest,
     start_job: Pending<()>,
     /// A finished live event's recording, its page being looked up (DR gives its path, not its item: the new backend
-    /// knows items by UUID); it plays when found
+    /// knows items by UUID); it plays when found, unless another screen came first
     recording: Pending<Option<Item>>,
     /// OK held on a tile: its text and actions (main.ts `panel`), and the list actions its buttons do
     panel: InfoPanel<HoldAction>,
@@ -262,6 +262,7 @@ impl App {
 
     fn switch_section(&mut self, env: &mut Env, id: &'static str) {
         self.pending_section = None;
+        self.recording = Pending::none();
         self.clear_stack(env);
         if let Some(v) = self.sections.get_mut(self.current) {
             v.hide(ctx!(env, &self.live));
@@ -295,6 +296,7 @@ impl App {
     /// A screen on top; the menu cannot keep the focus under it. Live stops (sync_video) before the new screen
     /// shows, so a player starting in show() is not stopped by it
     fn push(&mut self, env: &mut Env, view: Box<dyn View>) {
+        self.recording = Pending::none();
         self.prefetch.soon(None, 0);
         self.start_rest.soon(None, 0);
         self.leave_menu(env);
@@ -315,6 +317,7 @@ impl App {
     }
 
     fn pop_view(&mut self, env: &mut Env) {
+        self.recording = Pending::none();
         if let Some(mut v) = self.stack.pop() {
             v.hide(ctx!(env, &self.live));
         }

@@ -138,7 +138,7 @@ pub struct KanalApp {
     /// Min liste changes DR is answering, and a press waiting to be long enough
     list_jobs: Vec<Pending<String>>,
     /// A finished live event's recording, its page being looked up (DR gives its path, not its item: the new backend
-    /// knows items by UUID); it plays when found
+    /// knows items by UUID); it plays when found, unless another screen came first
     recording: Pending<Option<Item>>,
     press: Option<(usize, usize, u64)>,
     /// A long press opened a panel: the click that ends it is not a click
@@ -422,6 +422,7 @@ impl KanalApp {
     }
 
     fn push(&mut self, mut screen: Box<dyn Screen>) -> Vec<Action> {
+        self.recording = Pending::none();
         let (_, mut out) = self.with_top(|s, env| s.hide(env));
         let mono_ms = self.mono();
         let mut env = Env { jobs: &self.jobs, video: &mut self.video, live: &mut self.live, actions: Vec::new(), now_ms: danish_time::now_ms(), mono_ms };
@@ -442,6 +443,7 @@ impl KanalApp {
             }
             return Vec::new();
         }
+        self.recording = Pending::none();
         let (_, mut out) = self.with_top(|s, env| s.hide(env));
         self.stack.pop();
         if self.login_page.is_some_and(|i| i >= self.stack.len()) {
@@ -454,6 +456,7 @@ impl KanalApp {
 
     fn switch_section(&mut self, s: Section, window: &mut Window, cx: &mut Context<Self>) {
         let mut out = Vec::new();
+        self.recording = Pending::none();
         while !self.stack.is_empty() {
             let (_, a) = self.with_top(|s, env| s.hide(env));
             out.extend(a);

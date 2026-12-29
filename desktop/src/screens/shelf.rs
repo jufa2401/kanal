@@ -124,6 +124,8 @@ impl Shelf {
             // Left on another season last time: back to the playing one
             self.pick = SeasonPick { index: self.playing_season, due: Some(0) };
         } else {
+            // (The tab may stand on a season that did not come)
+            self.pick = SeasonPick { index: self.playing_season, due: None };
             let items = std::mem::take(&mut self.items);
             self.show(items);
         }
@@ -278,6 +280,8 @@ mod tests {
     use super::{Shelf, ShelfKey, Zone, move_zone};
     use crate::nav::Key;
     use kanal_core::api::catalog::{Item, Page, Season};
+    use kanal_core::jobs::Jobs;
+    use kanal_core::net::Net;
 
     fn ep(id: &str, n: u32) -> Item {
         Item { id: id.into(), kind: "episode".into(), episode_number: n, ..Default::default() }
@@ -330,6 +334,20 @@ mod tests {
         s.set_playing("c");
         assert_eq!((s.items[1].badge.as_str(), s.items[2].badge.as_str(), s.col), ("", "Spiller nu", 2));
         assert_eq!(s.click_tile(0), ShelfKey::Play(s.items[0].clone()));
+    }
+
+    #[test]
+    fn opened_again_after_a_season_that_did_not_come_it_is_on_the_playing_one() {
+        // No workers: the season's page never comes
+        let jobs = Jobs::new(Net::new(), 0);
+        let mut s = Shelf::default();
+        s.set_page(&page(3), &ep("a", 1));
+        s.open();
+        s.click_tab(2, 0);
+        assert!(!s.update(&jobs, 1000));
+        s.close();
+        s.open();
+        assert_eq!((s.pick.index, s.shown), (0, 0), "the tab lit is the season on the strip");
     }
 
     #[test]

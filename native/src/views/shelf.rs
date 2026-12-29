@@ -145,8 +145,12 @@ impl Shelf {
         if self.shown != self.playing_season && !self.seasons.is_empty() {
             // Last time it was left on another season: back to the playing one
             self.pick = SeasonPick { index: self.playing_season, due: Some(0) };
-        } else if let Some(items) = self.row.as_ref().map(|r| r.items.clone()) {
-            self.show_episodes(ctx, items);
+        } else {
+            // (The tab may stand on a season that did not come)
+            self.pick = SeasonPick { index: self.playing_season, due: None };
+            if let Some(items) = self.row.as_ref().map(|r| r.items.clone()) {
+                self.show_episodes(ctx, items);
+            }
         }
         self.mark();
         ctx.animate(Duration::from_millis(300));

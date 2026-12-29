@@ -1,14 +1,16 @@
 //! A whole list as a grid (src/dr/views/grid.ts): "Se alle" on a row, Min liste and Se videre from Konto. DR's
 //! pages of the list load as the focus comes near the end.
 
-use kanal_core::api::catalog::{self, Item, LIST_SIZE, Row, RowKind};
+use std::collections::HashSet;
+
+use kanal_core::api::catalog::{self, Item, LIST_SIZE, Row, RowKind, UserList};
 use kanal_core::jobs::Pending;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use kanal_core::panel::OpenWith;
 
-use super::{Action, Env, Screen, tile_panel};
+use super::{AGAIN_MS, Action, Env, Screen, tile_panel};
 use crate::nav::{GridFocus, Key, Move};
 use crate::theme;
 use crate::ui::{self, Ui};
@@ -16,8 +18,9 @@ use crate::ui::{self, Ui};
 pub struct GridScreen {
     row: Row,
     items: Vec<Item>,
-    /// The next page of DR's list to ask for (0: no more)
+    /// The next page of DR's list to ask for (0: no more), and not before (the app's clock: the last try failed)
     next_page: usize,
+    again_at: u64,
     job: Pending<(Row, Vec<Item>)>,
     status: Option<String>,
     cols: usize,
@@ -46,6 +49,7 @@ impl GridScreen {
             row,
             items: Vec::new(),
             next_page: 1,
+            again_at: 0,
             job: Pending::none(),
             status: Some("Henter …".into()),
             cols: 4,
@@ -55,11 +59,17 @@ impl GridScreen {
     }
 
     fn ask(&mut self, env: &mut Env) {
-        if self.next_page == 0 || self.job.waiting() {
+        if self.next_page == 0 || self.job.waiting() || env.mono_ms < self.again_at {
             return;
         }
         let (row, page) = (self.row.clone(), self.next_page);
         self.job = env.jobs.run(move |net| catalog::get_list_page(net, row, page));
+    }
+
+    fn add(&mut self, items: Vec<Item>) {
+        // A page asked again, or one moved by a title that left: no repeats
+        let have: HashSet<String> = self.items.iter().map(|i| i.id.clone()).collect();
+        self.items.extend(items.into_iter().filter(|i| i.kind != "more" && !have.contains(&i.id)));
     }
 
     fn index(&self) -> usize {
@@ -91,7 +101,7 @@ impl Screen for GridScreen {
                 let got = items.len();
                 // The list learns its size from its first page
                 self.row = Row { kind: self.row.kind, ..row };
-                self.items.extend(items.into_iter().filter(|i| i.kind != "more"));
+                self.add(items);
                 let more = if self.row.size > 0 { self.items.len() < self.row.size } else { got >= LIST_SIZE };
                 self.next_page = if more && got > 0 { self.next_page + 1 } else { 0 };
                 self.status = self.items.is_empty().then(|| "Listen er tom.".to_string());
@@ -102,7 +112,7 @@ impl Screen for GridScreen {
                 if self.items.is_empty() {
                     self.status = Some("Kunne ikke hente listen.".into());
                 }
-                self.next_page = 0;
+                self.again_at = env.mono_ms + AGAIN_MS;
                 true
             }
             None => false,
@@ -162,6 +172,25 @@ impl Screen for GridScreen {
         }
     }
 
+    /// A title taken off the list this grid shows leaves it, and the tiles after it move up
+    fn list_changed(&mut self, list: UserList, item_id: &str, index: i64) {
+        if self.row.list != Some(list) || index >= 0 {
+            return;
+        }
+        let Some(i) = self.items.iter().position(|it| it.id == item_id) else { return };
+        let at = self.index();
+        self.items.remove(i);
+        self.set_index(if at > i { at - 1 } else { at });
+        self.row.size = self.row.size.saturating_sub(1);
+        if self.next_page > 1 {
+            // DR's later pages moved up a place: the last one again (`add` drops the repeats)
+            self.next_page -= 1;
+        }
+        if self.items.is_empty() {
+            self.status = Some("Listen er tom.".into());
+        }
+    }
+
     fn prefetch_item(&self) -> Option<Item> {
         self.items.get(self.index()).cloned()
     }
@@ -206,7 +235,54 @@ impl Screen for GridScreen {
 
 #[cfg(test)]
 mod tests {
-    use super::{columns, line_lengths};
+    use super::{GridScreen, columns, line_lengths};
+    use crate::screens::{Env, Live, Screen, Video};
+    use kanal_core::api::catalog::{Item, Row, UserList};
+    use kanal_core::jobs::Jobs;
+    use kanal_core::net::Net;
+
+    fn item(i: usize) -> Item {
+        Item { id: format!("t{i}"), ..Default::default() }
+    }
+
+    #[test]
+    fn a_page_that_did_not_come_is_asked_for_again_after_half_a_minute() {
+        // No workers: every job is lost
+        let (jobs, mut video, mut live) = (Jobs::new(Net::new(), 0), Video::default(), Live::default());
+        let mut s = GridScreen::new(Row { size: 40, ..Default::default() });
+        s.items = (0..8).map(item).collect();
+        s.next_page = 2;
+        let mut env = Env { jobs: &jobs, video: &mut video, live: &mut live, actions: Vec::new(), now_ms: 0, mono_ms: 1000 };
+        s.update(&mut env);
+        assert!(s.job.waiting());
+        assert!(s.update(&mut env), "failed");
+        assert!(!s.job.waiting(), "not at once");
+        env.mono_ms = 31_000;
+        s.update(&mut env);
+        assert!(s.job.waiting());
+        assert_eq!(s.next_page, 2);
+    }
+
+    #[test]
+    fn a_title_taken_off_min_liste_leaves_its_grid() {
+        let mut s = GridScreen::new(Row { size: 40, list: Some(UserList::Bookmarks), ..Default::default() });
+        s.items = (0..8).map(item).collect();
+        s.next_page = 2;
+        s.set_index(5);
+        s.list_changed(UserList::Continue, "t1", -1);
+        assert_eq!(s.items.len(), 8, "another list");
+        s.list_changed(UserList::Bookmarks, "t1", -1);
+        assert_eq!((s.items.len(), s.items[s.index()].id.as_str(), s.row.size), (7, "t5", 39));
+        // DR's pages moved up a place: the last one again, without repeats
+        assert_eq!(s.next_page, 1);
+        s.add((4..10).map(item).collect());
+        assert_eq!(s.items.iter().filter(|i| i.id == "t6").count(), 1);
+        assert_eq!(s.items.len(), 9);
+        for i in 0..10 {
+            s.list_changed(UserList::Bookmarks, &format!("t{i}"), -1);
+        }
+        assert_eq!((s.index(), s.status.as_deref()), (0, Some("Listen er tom.")));
+    }
 
     #[test]
     fn columns_fit_the_window() {

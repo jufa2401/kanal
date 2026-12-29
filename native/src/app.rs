@@ -10,6 +10,7 @@ use crate::api::catalog::{self, Item, UserList, opens_detail};
 use crate::dr::{self, Channel};
 use crate::jobs::{self, Jobs, Pending};
 use crate::keys::{KeyPump, RawKey};
+use crate::live::actions::{EventAction, open_event_item};
 use crate::lifecycle::{self, Behind, Edge, ImageRelease, Lifecycle, Visibility};
 use crate::media::{Cmd, Media};
 use crate::misc::keymap::{self, HeadStep, NumberAction, RouteCtx, Tail};
@@ -43,8 +44,6 @@ const APP_ID: &str = "dk.kanal.tv";
 const IMAGE_CAP: usize = 64 * 1024 * 1024;
 /// A section not built yet (and Live, which starts a stream) is switched to once the menu rests on it this long
 const SECTION_WAIT: Duration = Duration::from_millis(250);
-/// A live event's channel opens this long before it starts
-const EVENT_EARLY_MS: i64 = 15 * 60 * 1000;
 /// A failed fetch of the channel list is tried again after this
 const CHANNELS_AGAIN: Duration = Duration::from_secs(30);
 
@@ -796,21 +795,12 @@ impl App {
                 Some(i) => self.open_live(env, Some(i)),
                 None => self.show_toast("Kanalen findes ikke i listen over live-kanaler."),
             }
-        } else if let Some(e) = &item.event {
-            let now = unix_ms();
-            if now >= e.start - EVENT_EARLY_MS && now < e.end {
-                match self.channel_index(&e.channel_id) {
-                    Some(i) => self.open_live(env, Some(i)),
-                    None => self.show_toast(&format!("\"{}\" sendes nu, men kanalen findes ikke i listen over live-kanaler.", item.title)),
-                }
-            } else if now >= e.end && !e.vod_id.is_empty() {
-                // Over: the recording, by its page (`vod_id` is the recording's path)
-                let path = e.vod_id.clone();
-                self.recording = env.jobs.run(move |net: &Net| catalog::item_at(net, &path));
-            } else if now >= e.end {
-                self.show_toast(&format!("\"{}\" er slut, og DR har ikke lagt den ud endnu.", item.title));
-            } else {
-                self.show_toast("Programsider kommer snart.");
+        } else if let Some(event) = open_event_item(&item, &self.live.channels, unix_ms()) {
+            match event {
+                EventAction::WatchLive(i) => self.open_live(env, Some(i)),
+                // Over: the recording, by its page
+                EventAction::PlayRecording { vod_path, .. } => self.recording = env.jobs.run(move |net: &Net| catalog::item_at(net, &vod_path)),
+                EventAction::Toast(t) => self.show_toast(&t),
             }
         } else if item.kind == "link" {
             self.push(env, Box::new(PageView::new(&item.path, &item.title)));

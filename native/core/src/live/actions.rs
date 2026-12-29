@@ -224,6 +224,14 @@ pub fn open_event(title: &str, e: &LiveEvent, channels: &[Channel], now_ms: i64)
     EventAction::Toast(toast_airs(title, e.start, index.map(|i| &channels[i]), now_ms))
 }
 
+/// What opening a catalogue item that is an event does (None: it is none)
+pub fn open_event_item(item: &crate::api::catalog::Item, channels: &[Channel], now_ms: i64) -> Option<EventAction> {
+    let e = item.event.as_ref()?;
+    // (The catalogue's `vod_id` is the recording's page path)
+    let event = LiveEvent { start: e.start, end: e.end, channel_id: e.channel_id.clone(), vod_id: String::new(), vod_path: e.vod_id.clone() };
+    Some(open_event(&item.title, &event, channels, now_ms))
+}
+
 /// A channel tile (item type "channel", or a path under "/kanal/"): the channel's index in the live list, else the
 /// text to toast. The channel is the number the path ends in, else the item id (a UUID, or an old numeric id).
 pub fn open_channel_item(path: &str, item_id: &str, channels: &[Channel]) -> Result<usize, String> {
@@ -413,6 +421,20 @@ mod tests {
             EventAction::Toast(t) => assert!(!t.contains(" på "), "{t}"),
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn a_catalogue_event_opens_by_its_times() {
+        use crate::api::catalog::{self, Item};
+        let channels = sample_channels();
+        let event = catalog::LiveEvent { start: iso("2026-12-03T18:00:00Z"), end: iso("2026-12-03T20:00:00Z"), channel_id: "20876".into(), vod_id: "/se/testkamp_123456".into() };
+        let item = Item { kind: "event".into(), title: "Testkamp".into(), event: Some(event), ..Default::default() };
+        let at = |t: &str| open_event_item(&item, &channels, iso(t));
+        // Coming: when and where
+        assert_eq!(at("2026-12-03T10:00:00Z"), Some(EventAction::Toast("\"Testkamp\" sendes i dag kl. 19:00 på DR2.".into())));
+        assert_eq!(at("2026-12-03T17:50:00Z"), Some(EventAction::WatchLive(1)));
+        assert_eq!(at("2026-12-03T21:00:00Z"), Some(EventAction::PlayRecording { vod_id: String::new(), vod_path: "/se/testkamp_123456".into() }));
+        assert_eq!(open_event_item(&Item::default(), &channels, 0), None);
     }
 
     #[test]

@@ -12,7 +12,7 @@ use kanal_core::api::auth::{KeepAlive, text};
 use kanal_core::api::catalog::{self, Item, UserList};
 use kanal_core::danish_time;
 use kanal_core::jobs::{Jobs, Pending};
-use kanal_core::live::state::EVENT_EARLY_MS;
+use kanal_core::live::actions::{EventAction, open_event_item};
 use kanal_core::net::Net;
 use kanal_core::prefetch::{self, PrefetchSoon, Target};
 use kanal_core::settings::LivePage;
@@ -400,21 +400,12 @@ impl KanalApp {
                 }
             };
         }
-        if let Some(e) = &item.event {
-            let now = danish_time::now_ms();
-            if now >= e.start - EVENT_EARLY_MS && now < e.end {
-                match self.live.channel_index(&e.channel_id) {
-                    Some(i) => return self.push(Box::new(LivePlayerScreen::new(i))),
-                    None => self.show_toast(&format!("\"{}\" sendes nu, men kanalen findes ikke i listen over live-kanaler.", item.title)),
-                }
-            } else if now >= e.end && !e.vod_id.is_empty() {
-                // Over: the recording, by its page (`vod_id` is the recording's path)
-                let path = e.vod_id.clone();
-                self.recording = self.jobs.run(move |net: &Net| catalog::item_at(net, &path));
-            } else if now >= e.end {
-                self.show_toast(&format!("\"{}\" er slut, og DR har ikke lagt den ud endnu.", item.title));
-            } else {
-                self.show_toast("Programsider kommer snart.");
+        if let Some(event) = open_event_item(&item, &self.live.state.channels, danish_time::now_ms()) {
+            match event {
+                EventAction::WatchLive(i) => return self.push(Box::new(LivePlayerScreen::new(i))),
+                // Over: the recording, by its page
+                EventAction::PlayRecording { vod_path, .. } => self.recording = self.jobs.run(move |net: &Net| catalog::item_at(net, &vod_path)),
+                EventAction::Toast(t) => self.show_toast(&t),
             }
             return Vec::new();
         }

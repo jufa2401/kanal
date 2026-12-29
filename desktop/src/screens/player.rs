@@ -651,6 +651,8 @@ impl VodScreen {
                         self.streams = streams(version_for(pb, c), false);
                     }
                     let at = if self.sent { self.pos } else { self.start_at_s };
+                    // Paused, it stays paused
+                    self.hold |= self.paused || (self.sent && env.video.state() == PlayState::Paused);
                     self.reload_at(env, at);
                 }
                 let now = self.access;
@@ -1879,6 +1881,34 @@ mod tests {
         s.key(Key::Right, &mut env);
         s.on_playback(&mut env, answer());
         assert_eq!(s.start_at_s, 10.0);
+    }
+
+    #[test]
+    fn a_paused_title_stays_paused_in_another_version() {
+        use kanal_core::api::playback::{Access, Version};
+        let jobs = Jobs::new(Net::new(), 0);
+        let mut live = Live::default();
+        let version = |url: &str| Version { mp4: url.into(), ..Default::default() };
+        for (state, pause) in [(PlayState::Paused, true), (PlayState::Playing, false)] {
+            let (mut s, mut video, log) = playing();
+            video.player = Some(Box::new(SeekLog(log.clone(), state)));
+            s.paused = pause;
+            s.playback = Some(Playback { standard: version("https://x/1.mp4"), signed: version("https://x/2.mp4"), ..Default::default() });
+            let mut env = Env { jobs: &jobs, video: &mut video, live: &mut live, actions: Vec::new(), now_ms: 0, mono_ms: 10_000 };
+            s.pick(&mut env, MenuId::Access(Access::Signed));
+            log.borrow_mut().clear();
+            s.send_play(&mut env, "https://x/2.mp4".into());
+            assert_eq!(log.borrow().contains(&PAUSE), pause);
+            // Play pressed while it is fetched: it plays
+            s.access = Access::Off;
+            s.pick(&mut env, MenuId::Access(Access::Signed));
+            if pause {
+                s.toggle(&mut env);
+            }
+            log.borrow_mut().clear();
+            s.send_play(&mut env, "https://x/2.mp4".into());
+            assert!(!log.borrow().contains(&PAUSE));
+        }
     }
 
     #[test]

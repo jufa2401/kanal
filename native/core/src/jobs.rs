@@ -5,6 +5,16 @@ use crate::net::Net;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+/// What DR did not answer is asked for again after this
+pub const RETRY: Duration = Duration::from_secs(30);
+
+/// Whether something a screen lacks is asked for now: not while a job for it is under way, nor within `RETRY` of a
+/// job that brought nothing (`failed`)
+pub fn ask_due(failed: Option<Instant>, waiting: bool, now: Instant) -> bool {
+    !waiting && failed.is_none_or(|at| now.saturating_duration_since(at) >= RETRY)
+}
 
 type Job = Box<dyn FnOnce(&Net) + Send>;
 
@@ -90,5 +100,20 @@ impl<T> Pending<T> {
                 Some(Err("job lost".into()))
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_did_not_come_is_asked_for_again_after_a_while() {
+        let t = Instant::now();
+        assert!(ask_due(None, false, t), "never asked");
+        assert!(!ask_due(None, true, t), "under way");
+        assert!(!ask_due(Some(t), false, t + RETRY - Duration::from_millis(1)));
+        assert!(ask_due(Some(t), false, t + RETRY));
+        assert!(!ask_due(Some(t), true, t + RETRY));
     }
 }

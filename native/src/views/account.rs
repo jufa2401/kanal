@@ -7,7 +7,7 @@
 use crate::api::account::Account;
 use crate::api::auth::{Auth, CONFIRM_MS, DeviceCode, LoginEvent, LoginFailure, LoginHandle, now_ms, text};
 use crate::api::catalog::{Item, Row, RowKind, Source, UserList};
-use crate::jobs::Pending;
+use crate::jobs::{Pending, ask_due};
 use crate::qr::{Qr, QrDraw};
 use crate::session;
 use crate::ui::gfx::{Font, black, font, rect, white};
@@ -15,7 +15,7 @@ use crate::ui::theme::*;
 use crate::ui::view::{Action, Ctx, Key, View};
 use crate::ui::widgets::{BUTTON_GAP, draw_button};
 use crate::views::grid::GridView;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 // The web app's layout (bolli.css .bd-screen-main, .bd-account-*) x 1.5
 const MAIN_Y: i32 = 198;
@@ -212,6 +212,8 @@ pub struct AccountView {
     has_focus: bool,
     name: String,
     name_job: Pending<String>,
+    /// When DR gave no name (`ask_due`)
+    name_failed: Option<Instant>,
     qr: Option<(String, QrDraw)>,
     /// The countdown line
     countdown: String,
@@ -229,6 +231,7 @@ impl AccountView {
             has_focus: true,
             name: String::new(),
             name_job: Pending::none(),
+            name_failed: None,
             qr: None,
             countdown: String::new(),
             logout_until: 0,
@@ -273,6 +276,7 @@ impl AccountView {
             self.handle = None;
             self.entry = 0;
             self.logout_until = 0;
+            self.name_failed = None;
             if !logged_in && self.shown {
                 self.model.fetching();
                 self.start_login();
@@ -399,10 +403,11 @@ impl View for AccountView {
         let Some(auth) = self.auth() else { return };
         self.name = auth.profile_name();
         if self.logged_in {
-            if self.name.is_empty() && !self.name_job.waiting() {
+            if self.name.is_empty() && ask_due(self.name_failed, self.name_job.waiting(), ctx.now) {
                 self.name_job = ctx.jobs.run(move |_| Ok(auth.load_profile_name()));
             }
             if let Some(Ok(name)) = self.name_job.poll() {
+                self.name_failed = name.is_empty().then_some(ctx.now);
                 self.name = name;
                 ctx.animate(Duration::from_millis(100));
             }

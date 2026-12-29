@@ -5,11 +5,13 @@
 
 use kanal_core::api::auth::{Auth, CONFIRM_MS, DeviceCode, LoginEvent, LoginFailure, LoginHandle, text};
 use kanal_core::api::catalog::{Row, RowKind, Source, UserList};
-use kanal_core::jobs::Pending;
+use kanal_core::jobs::{Pending, ask_due};
 use kanal_core::qr::Qr;
 use kanal_core::session;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+
+use std::time::Instant;
 
 use super::grid::GridScreen;
 use super::page::PageScreen;
@@ -158,6 +160,8 @@ pub struct AccountScreen {
     logged_in: bool,
     name: String,
     name_job: Pending<String>,
+    /// When DR gave no name (`ask_due`)
+    name_failed: Option<Instant>,
     qr: Option<(String, Qr)>,
     logout_until: i64,
     entry: usize,
@@ -173,6 +177,7 @@ impl AccountScreen {
             logged_in: session::logged_in(),
             name: String::new(),
             name_job: Pending::none(),
+            name_failed: None,
             qr: None,
             logout_until: 0,
             entry: 0,
@@ -250,6 +255,7 @@ impl Screen for AccountScreen {
         let logged_in = auth.is_logged_in();
         if logged_in != self.logged_in {
             self.logged_in = logged_in;
+            self.name_failed = None;
             self.handle = None;
             if !logged_in && self.shown {
                 self.start_login();
@@ -257,11 +263,12 @@ impl Screen for AccountScreen {
         }
         if logged_in {
             self.name = auth.profile_name();
-            if self.name.is_empty() && !self.name_job.waiting() {
+            if self.name.is_empty() && ask_due(self.name_failed, self.name_job.waiting(), Instant::now()) {
                 let a = auth.clone();
                 self.name_job = env.jobs.run(move |_| Ok(a.load_profile_name()));
             }
             if let Some(Ok(n)) = self.name_job.poll() {
+                self.name_failed = n.is_empty().then(Instant::now);
                 self.name = n;
             }
         }

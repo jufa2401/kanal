@@ -112,6 +112,8 @@ pub struct AvPlayer {
     window_h: f64,
     /// A start position to seek to once the item is ready (then it plays)
     pending_start: Option<f64>,
+    /// Paused before that: it seeks and stays there
+    start_paused: bool,
     /// AVKit's PiP on `layer` (None: the Mac has none)
     pip: Option<(Retained<AVPictureInPictureController>, Retained<PipDelegate>)>,
     /// PiP asked for before AVKit allowed it: started when possible, until then
@@ -199,6 +201,7 @@ impl AvPlayer {
             rect: None,
             window_h: 0.0,
             pending_start: None,
+            start_paused: false,
             pip,
             pip_wanted: None,
         })
@@ -230,7 +233,7 @@ impl AvPlayer {
         Some(unsafe { item.error() }.map(|e| e.localizedDescription().to_string()).unwrap_or_else(|| "playback failed".into()))
     }
 
-    /// A start position waits for the item to be ready: seek there, then play
+    /// A start position waits for the item to be ready: seek there, then play (unless paused meanwhile)
     fn start_when_ready(&mut self) {
         let Some(start) = self.pending_start else { return };
         let Some(p) = &self.player else { return };
@@ -241,8 +244,10 @@ impl AvPlayer {
             self.pending_start = None;
             // The resume position exactly, not the keyframe before it
             seek_player(p, start, Seek::Exact);
-            // SAFETY: `p` is retained by `self` and main-thread only
-            unsafe { p.play() };
+            if !self.start_paused {
+                // SAFETY: `p` is retained by `self` and main-thread only
+                unsafe { p.play() };
+            }
         }
     }
 }
@@ -264,6 +269,7 @@ impl Player for AvPlayer {
             self.layer.setPlayer(Some(&player));
         }
         self.pending_start = (start > 0.0).then_some(start);
+        self.start_paused = false;
         if self.pending_start.is_none() {
             // SAFETY: `player` is retained and main-thread only
             unsafe { player.play() };
@@ -274,6 +280,11 @@ impl Player for AvPlayer {
     }
 
     fn play(&mut self) {
+        // Before the start position is reached it plays from there, not from the beginning
+        self.start_paused = false;
+        if self.pending_start.is_some() {
+            return;
+        }
         if let Some(p) = &self.player {
             // SAFETY: `p` is retained by `self` and main-thread only
             unsafe { p.play() }
@@ -281,6 +292,7 @@ impl Player for AvPlayer {
     }
 
     fn pause(&mut self) {
+        self.start_paused = self.pending_start.is_some();
         if let Some(p) = &self.player {
             // SAFETY: `p` is retained by `self` and main-thread only
             unsafe { p.pause() }
@@ -318,7 +330,7 @@ impl Player for AvPlayer {
             return PlayState::Failed;
         }
         if self.pending_start.is_some() {
-            return PlayState::Loading;
+            return if self.start_paused { PlayState::Paused } else { PlayState::Loading };
         }
         // In PiP the layer in the window shows nothing (not "ready"), the video plays on in the PiP window
         // SAFETY: a getter on the layer `self` retains, on the main thread (`AvPlayer` cannot leave it)

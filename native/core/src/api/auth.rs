@@ -536,7 +536,8 @@ impl Auth {
                     };
                 }
                 Err(e) => {
-                    let error = if e.status == 0 {
+                    // (DR in trouble, or asking for fewer requests: the code is still good)
+                    let error = if e.status == 0 || e.status == 429 || e.status >= 500 {
                         "network".to_string()
                     } else {
                         http::error_body(&e).and_then(|b| b["error"].as_str().map(str::to_string)).unwrap_or_default()
@@ -946,6 +947,18 @@ mod tests {
         let again = rig_with(r.store);
         assert_eq!(again.auth.profile_token().as_deref(), Some("prof-tok"));
         assert_eq!(again.auth.session().unwrap().refresh_token, "rt-new");
+    }
+
+    #[test]
+    fn a_login_waits_through_trouble_at_dr() {
+        let code = DeviceCode { device_code: "d".into(), user_code: "u".into(), uri: "x".into(), uri_complete: "x".into(), expires_at: T0 + 60_000, interval_ms: 5000 };
+        let token_url = format!("{OIDC}/token");
+        let r = rig();
+        r.http.once(Method::Post, &token_url, Err(err(503, "<html>503</html>")));
+        r.http.once(Method::Post, &token_url, Err(err(429, "")));
+        r.http.once(Method::Post, &token_url, Ok(OIDC_TOKENS));
+        r.http.on(Method::Post, &format!("{API}/authorization/exchange"), Ok(EXCHANGE));
+        assert_eq!(r.auth.wait_for_login(&code, &|| false), Ok(()));
     }
 
     #[test]

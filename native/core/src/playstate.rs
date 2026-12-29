@@ -104,15 +104,30 @@ impl Kept {
     }
 
     fn put(&mut self, id: &str, w: Watched) {
+        self.insert(id, w);
+        self.trim();
+    }
+
+    /// As the newest, without letting an old one go (`trim`)
+    fn insert(&mut self, id: &str, w: Watched) {
         self.order.retain(|k| k != id);
         self.order.push_back(id.to_string());
         self.map.insert(id.to_string(), w);
+    }
+
+    fn trim(&mut self) {
         while self.order.len() > RESUME_MAX {
             if let Some(old) = self.order.pop_front() {
                 self.stamps.remove(&old);
                 self.map.remove(&old);
             }
         }
+    }
+
+    /// Oldest first by the values' dates, the held marks last
+    fn sort(&mut self, held: &HashMap<String, Held>) {
+        let stamps = &self.stamps;
+        self.order.make_contiguous().sort_by_key(|id| (held.contains_key(id), stamps.get(id).copied().unwrap_or(0)));
     }
 }
 
@@ -164,11 +179,15 @@ impl StoreResume {
             }
             let at = dr_at.unwrap_or(0);
             if kept.map.get(&id) != Some(&w) || here != at {
-                kept.put_at(&id, w, at);
+                kept.insert(&id, w);
+                kept.stamps.insert(id, at);
                 changed = true;
             }
         }
         if changed {
+            // Only now, by date: DR's long history must not push out what is newer here
+            kept.sort(&held);
+            kept.trim();
             self.save(&kept);
         }
         newer_here
@@ -579,6 +598,23 @@ mod tests {
         assert_eq!(s.get("t0019"), None);
         assert!(s.get("t0020").is_some());
         assert!(s.get(&format!("t{:04}", RESUME_MAX + 19)).is_some());
+    }
+
+    #[test]
+    fn a_long_history_from_dr_does_not_push_out_newer_positions_and_marks() {
+        let s = StoreResume::new(Arc::new(Store::in_memory()));
+        s.put("x", w(500.0, false));
+        s.mark(vec![("m".into(), w(0.0, true))]);
+        let mut entries: Vec<(String, Watched, Option<i64>)> = (0..RESUME_MAX as i64 + 20).map(|i| (format!("t{i:04}"), w(i as f64, false), Some(1_000 + i))).collect();
+        entries.push(("x".into(), w(10.0, false), Some(5_000)));
+        entries.push(("m".into(), w(10.0, false), Some(6_000)));
+        s.merge_stamped_at(entries, Instant::now());
+        assert_eq!(s.get("x"), Some(w(500.0, false)));
+        assert_eq!(s.get("m"), Some(w(0.0, true)));
+        assert_eq!(s.kept.lock().unwrap().order.len(), RESUME_MAX);
+        // The next position takes the place of the oldest, not of these
+        s.put("y", w(1.0, false));
+        assert!(s.get("x").is_some() && s.get("m").is_some() && s.get("t0022").is_none());
     }
 
     #[test]

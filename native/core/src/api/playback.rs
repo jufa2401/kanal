@@ -965,7 +965,7 @@ mod tests {
         assert_eq!(pick_variant(&m.variants, 100).unwrap().height, 360);
         assert!(pick_variant(&[], 1080).is_none());
         // A device that decodes HEVC takes it over H.264 at the same height; one that does not keeps H.264
-        let mut mixed = m.variants.clone();
+        let mut mixed = m.variants;
         let mut hevc = mixed.last().unwrap().clone();
         hevc.url = "https://x/hevc.m3u8".into();
         hevc.codecs = "hvc1.2.4.L123.B0,mp4a.40.2".into();
@@ -1064,7 +1064,7 @@ mod tests {
         let http = Fake::new(&[(&url, VIDEOS_JSON)]);
         let p = fetch_playback(&http, &TestLogin, UUID).unwrap();
         assert_eq!(p.standard.hls, "https://x/h.m3u8");
-        assert_eq!(http.asked.borrow()[0], (url.clone(), Some("ACC".to_string())));
+        assert_eq!(http.asked.borrow()[0], (url, Some("ACC".to_string())));
         // The position report is the profile's: the profile token
         report_position(&http, &TestLogin, UUID, 10.0).unwrap();
         assert_eq!(http.puts.borrow()[0].1.as_deref(), Some("PROF"));

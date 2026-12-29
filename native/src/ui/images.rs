@@ -130,11 +130,14 @@ impl Images {
             busy = true;
             let Some(e) = self.entries.get_mut(&url) else {
                 if let Ok(s) = res {
+                    // SAFETY: the worker handed this surface over through the channel; nothing else holds it, so it is freed once
                     unsafe { (self.sdl.free_surface)(s.0 as *mut c_void) };
                 }
                 continue;
             };
             e.state = match res {
+                // SAFETY: the worker handed the surface over through the channel, so it is ours alone: freed once, after the
+                // texture has its pixels. tex is checked for null before it is used, and w and h are locals
                 Ok(s) => unsafe {
                     let surf = s.0 as *mut c_void;
                     let tex = (self.sdl.create_texture_from_surface)(self.ren, surf);
@@ -182,6 +185,7 @@ impl Images {
                     break;
                 }
                 if let Some(Entry { state: State::Ready { tex, bytes, .. }, .. }) = self.entries.remove(&url) {
+                    // SAFETY: the entry that owned the texture was just removed, so it is destroyed once and `get` cannot give it out again
                     unsafe { (self.sdl.destroy_texture)(tex) };
                     self.bytes -= bytes;
                 }
@@ -204,6 +208,7 @@ impl Images {
         let before = self.bytes;
         for url in gone {
             if let Some(Entry { state: State::Ready { tex, bytes, .. }, .. }) = self.entries.remove(&url) {
+                // SAFETY: the entry that owned the texture was just removed, so it is destroyed once and `get` cannot give it out again
                 unsafe { (self.sdl.destroy_texture)(tex) };
                 self.bytes -= bytes;
             }
@@ -251,6 +256,8 @@ fn fetch(net: &Net, url: &str) -> Result<Vec<u8>, String> {
 
 /// WebP into a new RGBA surface, decoded straight into its pixels (no copy)
 fn decode_webp(sdl: &Sdl, webp: &WebP, data: &[u8]) -> Result<Surface, String> {
+    // SAFETY: get_info and decode_rgba_into read data within its length. surf is checked for null and ours alone; its pixels are h
+    // rows of pitch bytes, the size given to libwebp, which writes no further. It is freed only on the failure path
     unsafe {
         let (mut w, mut h) = (0, 0);
         if (webp.get_info)(data.as_ptr(), data.len(), &mut w, &mut h) == 0 || w <= 0 || h <= 0 || w > 8192 || h > 8192 {
@@ -271,6 +278,8 @@ fn decode_webp(sdl: &Sdl, webp: &WebP, data: &[u8]) -> Result<Surface, String> {
 }
 
 fn decode(sdl: &Sdl, img: &Img, data: &[u8]) -> Result<Surface, String> {
+    // SAFETY: data outlives the stream over it: load_rw reads it all and closes the stream (free = 1) before returning. rw is
+    // checked for null
     unsafe {
         let rw = (sdl.rw_from_const_mem)(data.as_ptr() as *const c_void, data.len() as i32);
         if rw.is_null() {

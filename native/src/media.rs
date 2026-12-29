@@ -583,7 +583,7 @@ fn run(app_id: String, window_id: String, net: Net, cmds: Receiver<Cmd>, status:
                     events.lock().unwrap().clear();
                     let (uri, w, h, fps) = if live && adaptive {
                         crate::log(&format!("live: the adaptive master {target}"));
-                        (target.clone(), 0, 0, 0.0)
+                        (target, 0, 0, 0.0)
                     } else if live {
                         let variant = match variants.get(&target) {
                             Some(v) => Some(v.clone()),
@@ -598,10 +598,10 @@ fn run(app_id: String, window_id: String, net: Net, cmds: Receiver<Cmd>, status:
                         };
                         match &variant {
                             Some(v) => (v.url.clone(), v.width, v.height, v.frame_rate),
-                            None => (target.clone(), 0, 0, 0.0),
+                            None => (target, 0, 0, 0.0),
                         }
                     } else {
-                        (target.clone(), 0, 0, 0.0)
+                        (target, 0, 0, 0.0)
                     };
                     set(&status, |s| {
                         s.width = w;
@@ -656,7 +656,7 @@ fn run(app_id: String, window_id: String, net: Net, cmds: Receiver<Cmd>, status:
                     load = Load::Loading;
                     media_id = Some(id);
                     if live && !adaptive {
-                        crate::playlog::watch_playlist(net.clone(), uri.clone(), playlist_watch.clone());
+                        crate::playlog::watch_playlist(net.clone(), uri, playlist_watch.clone());
                     }
                 }
             }

@@ -380,7 +380,7 @@ impl DetailScreen {
             }
             Some(Zone::Seasons) => {
                 self.auto_season = false;
-                self.pick_season(c, env.mono_ms, true)
+                self.pick_season(c, env.mono_ms, true);
             }
             Some(Zone::Episodes) => {
                 if let Some(item) = self.episodes.get(c).cloned() {
@@ -815,7 +815,7 @@ impl Screen for DetailScreen {
                     .child(div().text_size(px(46.0)).line_height(px(54.0)).font_weight(FontWeight::BOLD).line_clamp(2).child(self.title.clone()))
                     .when(!self.meta.is_empty(), |d| d.child(div().text_size(px(18.0)).text_color(theme::white(0.7)).child(self.meta.clone())))
                     .when(self.season && item.title != self.title, |d| d.child(div().text_size(px(20.0)).font_weight(FontWeight::SEMIBOLD).child(item.title.clone())))
-                    .child(div().text_size(px(19.0)).line_height(px(27.0)).text_color(theme::white(0.85)).line_clamp(4).child(item.description.clone()))
+                    .child(div().text_size(px(19.0)).line_height(px(27.0)).text_color(theme::white(0.85)).line_clamp(4).child(item.description))
                     .child(div().pt(px(14.0)).flex().gap(px(12.0)).children(buttons)),
             );
         let mut page = div().id("detail").size_full().overflow_y_scroll().restrict_scroll_to_axis().track_scroll(&self.page_scroll).flex().flex_col().gap(px(26.0)).pb(px(48.0)).child(hero);

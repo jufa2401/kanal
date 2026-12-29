@@ -569,12 +569,9 @@ impl Auth {
         let (auth, flag) = (self.clone(), cancel.clone());
         std::thread::spawn(move || {
             let cancelled = || flag.load(Ordering::SeqCst);
-            let code = match auth.start_login() {
-                Ok(code) => code,
-                Err(_) => {
-                    let _ = tx.send(LoginEvent::CodeFailed(text::NO_CODE.to_string()));
-                    return;
-                }
+            let Ok(code) = auth.start_login() else {
+                let _ = tx.send(LoginEvent::CodeFailed(text::NO_CODE.to_string()));
+                return;
             };
             if cancelled() || tx.send(LoginEvent::Code(code.clone())).is_err() {
                 return;
@@ -939,7 +936,7 @@ mod tests {
         let http::Body::Json(body) = exchange.body else { panic!("json body") };
         assert_eq!(serde_json::from_str::<Value>(&body).unwrap(), json!({"accessToken": "at", "identityToken": "idt", "scopes": ["Catalog"], "device": "hbbtv"}));
         // Saved: a new Auth on the same store is logged in
-        let again = rig_with(r.store.clone());
+        let again = rig_with(r.store);
         assert_eq!(again.auth.profile_token().as_deref(), Some("prof-tok"));
         assert_eq!(again.auth.session().unwrap().refresh_token, "rt-new");
     }
@@ -1088,7 +1085,7 @@ mod tests {
         // The old backend's profile id is not kept for the new one
         assert_eq!((s.api.as_str(), s.profile_id.as_str()), (API, ""));
         assert!(!r.auth.renew_if_due());
-        assert!(rig_with(r.store.clone()).auth.session().unwrap().on_api());
+        assert!(rig_with(r.store).auth.session().unwrap().on_api());
         // The exchange failing (network): the old session stays, and is renewed at the next try
         let r = rig();
         logged_in(&r, true);
@@ -1246,7 +1243,7 @@ mod tests {
         logged_in(&r, true);
         r.auth.logout();
         assert!(!r.auth.is_logged_in() && r.auth.auth_headers().is_empty() && r.auth.profile_name().is_empty());
-        assert!(rig_with(r.store.clone()).auth.session().is_none());
+        assert!(rig_with(r.store).auth.session().is_none());
     }
 
     #[test]

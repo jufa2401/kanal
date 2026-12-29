@@ -44,10 +44,7 @@ impl Jobs {
             std::thread::Builder::new()
                 .name(format!("job{i}"))
                 .spawn(move || loop {
-                    let job = match rx.lock().unwrap().recv() {
-                        Ok(j) => j,
-                        Err(_) => return,
-                    };
+                    let Ok(job) = rx.lock().unwrap().recv() else { return };
                     job(&net);
                     wake();
                 })

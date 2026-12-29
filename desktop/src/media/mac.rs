@@ -34,6 +34,7 @@ pub struct MacMedia {
 fn skip_interval(ev: NonNull<MPRemoteCommandEvent>) -> f64 {
     // SAFETY: the skip commands send MPSkipIntervalCommandEvent, a subclass of the event type
     let ev = unsafe { ev.cast::<MPSkipIntervalCommandEvent>().as_ref() };
+    // SAFETY: a getter on the event, which MediaPlayer keeps alive while the handler runs
     let s = unsafe { ev.interval() };
     if s > 0.0 { s } else { SKIP_S }
 }
@@ -41,6 +42,7 @@ fn skip_interval(ev: NonNull<MPRemoteCommandEvent>) -> f64 {
 impl MacMedia {
     pub fn new() -> Option<MacMedia> {
         MainThreadMarker::new()?;
+        // SAFETY: a class method without arguments, on the main thread (checked above)
         let commands = unsafe { MPRemoteCommandCenter::sharedCommandCenter() };
         let mut targets = Vec::new();
         let mut add = |cmd: &MPRemoteCommand, f: fn(NonNull<MPRemoteCommandEvent>) -> Remote| {
@@ -50,8 +52,11 @@ impl MacMedia {
                 super::push(r);
                 MPRemoteCommandHandlerStatus::Success
             });
+            // SAFETY: the block has the handler's signature and owns what it uses (a fn pointer); the command copies it
             targets.push(unsafe { cmd.addTargetWithHandler(&block) });
         };
+        // SAFETY: getters and setters of the shared center's own commands, on the main thread; the intervals are an array of
+        // NSNumber, as the property wants. Only the two skip commands get `skip_interval`, which needs their event
         unsafe {
             add(&commands.playCommand(), |_| Remote::Play);
             add(&commands.pauseCommand(), |_| Remote::Pause);
@@ -74,6 +79,7 @@ impl MacMedia {
 
     fn enable(&self, on: bool, skip: bool, next: bool, prev: bool) {
         let c = &self.commands;
+        // SAFETY: plain setters on the commands of the center we retain
         unsafe {
             c.playCommand().setEnabled(on);
             c.pauseCommand().setEnabled(on);
@@ -95,6 +101,7 @@ impl MacMedia {
         let image = NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(bytes))?;
         let size = image.size();
         let block = RcBlock::new(move |_size: NSSize| NonNull::from(&*image));
+        // SAFETY: the block returns a valid NSImage: it owns `image`, and the artwork keeps the block
         let art = unsafe { MPMediaItemArtwork::initWithBoundsSize_requestHandler(MPMediaItemArtwork::alloc(), size, &block) };
         *self.artwork.borrow_mut() = Some((key, art.clone()));
         Some(art)
@@ -104,6 +111,8 @@ impl MacMedia {
         let info: Retained<NSMutableDictionary<NSString, AnyObject>> = NSMutableDictionary::new();
         let text = |k: &NSString, v: &str| info.insert(k, AsRef::<AnyObject>::as_ref(&*NSString::from_str(v)));
         let number = |k: &NSString, v: Retained<NSNumber>| info.insert(k, AsRef::<AnyObject>::as_ref(&*v));
+        // SAFETY: the keys are MediaPlayer's own constants, each with the value type it documents (NSString, NSNumber,
+        // MPMediaItemArtwork); the center copies the dictionary
         unsafe {
             text(MPMediaItemPropertyTitle, &np.title);
             if !np.programme.is_empty() {
@@ -130,6 +139,7 @@ impl MacMedia {
     }
 
     pub fn clear(&self) {
+        // SAFETY: a nil dictionary is how the center is cleared
         unsafe {
             let center = MPNowPlayingInfoCenter::defaultCenter();
             center.setNowPlayingInfo(None);

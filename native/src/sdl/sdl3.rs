@@ -73,6 +73,7 @@ mod webos {
     use super::Rect;
     use std::ffi::{c_char, c_int};
     pub unsafe fn SDL_webOSCreateExportedWindow(_kind: c_int) -> *const c_char {
+        // SAFETY: the message is a literal without format directives, so no variadic argument is read
         unsafe { super::SDL_SetError(c"no exported windows off webOS".as_ptr()) };
         std::ptr::null()
     }
@@ -104,6 +105,7 @@ fn frect(r: &Rect) -> FRect {
 
 fn set_error(msg: &str) {
     if let Ok(m) = CString::new(msg) {
+        // SAFETY: both strings are NUL-terminated and alive for the call; "%s" takes the one argument given
         unsafe { SDL_SetError(c"%s".as_ptr(), m.as_ptr()) };
     }
 }
@@ -111,6 +113,7 @@ fn set_error(msg: &str) {
 // --- SDL shims (SDL2 signatures) ---
 
 unsafe extern "C" fn init(flags: u32) -> c_int {
+    // SAFETY: hint names and values are NUL-terminated literals, and SDL_SetHint may be called before SDL_Init
     unsafe {
         // SDL answers the TV's screensaver requests for this app ("<appid>.wakelock"); let it say yes, so the app's
         // own answer (shell.rs: no while video plays) decides, as on SDL2
@@ -121,15 +124,19 @@ unsafe extern "C" fn init(flags: u32) -> c_int {
     }
 }
 unsafe extern "C" fn quit() {
+    // SAFETY: no arguments; the caller is done with SDL, as SDL_Quit asks
     unsafe { SDL_Quit() }
 }
 unsafe extern "C" fn get_error() -> *const c_char {
+    // SAFETY: no arguments; SDL returns a string of its own, never null
     unsafe { SDL_GetError() }
 }
 unsafe extern "C" fn set_hint(name: *const c_char, value: *const c_char) -> c_int {
+    // SAFETY: name and value are the caller's NUL-terminated strings, copied by SDL
     unsafe { SDL_SetHint(name, value) as c_int }
 }
 unsafe extern "C" fn create_window(title: *const c_char, _x: c_int, _y: c_int, w: c_int, h: c_int, flags: u32) -> *mut c_void {
+    // SAFETY: title is the caller's NUL-terminated string, copied by SDL; the rest are plain values
     unsafe {
         // An alpha channel and a transparent surface: the media server's video plane shows where the UI is clear
         SDL_GL_SetAttribute(GL_ALPHA_SIZE, 8);
@@ -139,9 +146,12 @@ unsafe extern "C" fn create_window(title: *const c_char, _x: c_int, _y: c_int, w
     }
 }
 unsafe extern "C" fn destroy_window(w: *mut c_void) {
+    // SAFETY: w came from create_window and the caller gives it up here
     unsafe { SDL_DestroyWindow(w) }
 }
 unsafe extern "C" fn create_renderer(win: *mut c_void, _index: c_int, flags: u32) -> *mut c_void {
+    // SAFETY: win came from create_window. r is checked for null before it is used, a live renderer has a name (a string of
+    // SDL's, copied here), and every out pointer is a local
     unsafe {
         let r = SDL_CreateRenderer(win, std::ptr::null());
         if r.is_null() {
@@ -165,39 +175,49 @@ unsafe extern "C" fn create_renderer(win: *mut c_void, _index: c_int, flags: u32
     }
 }
 unsafe extern "C" fn destroy_renderer(r: *mut c_void) {
+    // SAFETY: r came from create_renderer and the caller gives it up here
     unsafe { SDL_DestroyRenderer(r) }
 }
 unsafe extern "C" fn set_draw_color(r: *mut c_void, red: u8, g: u8, b: u8, a: u8) -> c_int {
+    // SAFETY: r is the caller's live renderer; the colour is plain values
     unsafe { rc(SDL_SetRenderDrawColor(r, red, g, b, a)) }
 }
 unsafe extern "C" fn set_draw_blend_mode(r: *mut c_void, mode: c_int) -> c_int {
+    // SAFETY: r is the caller's live renderer; SDL refuses a mode it does not know
     unsafe { rc(SDL_SetRenderDrawBlendMode(r, mode as u32)) }
 }
 unsafe extern "C" fn clear(r: *mut c_void) -> c_int {
+    // SAFETY: r is the caller's live renderer
     unsafe { rc(SDL_RenderClear(r)) }
 }
 unsafe extern "C" fn set_clip_rect(r: *mut c_void, rect: *const Rect) -> c_int {
+    // SAFETY: r is the caller's live renderer; rect is null (no clip) or a Rect, laid out as SDL_Rect, copied by SDL
     unsafe { rc(SDL_SetRenderClipRect(r, rect)) }
 }
 unsafe extern "C" fn fill_rect(r: *mut c_void, rect: *const Rect) -> c_int {
+    // SAFETY: r is the caller's live renderer and rect null or a valid Rect; f outlives the call that reads it
     unsafe {
         let f = rect.as_ref().map(frect);
         rc(SDL_RenderFillRect(r, f.as_ref().map_or(std::ptr::null(), |f| f as *const FRect)))
     }
 }
 unsafe extern "C" fn copy(r: *mut c_void, t: *mut c_void, src: *const Rect, dst: *const Rect) -> c_int {
+    // SAFETY: r and t are the caller's, and src and dst null or valid Rects; s and d outlive the call that reads them
     unsafe {
         let (s, d) = (src.as_ref().map(frect), dst.as_ref().map(frect));
         rc(SDL_RenderTexture(r, t, s.as_ref().map_or(std::ptr::null(), |f| f as *const FRect), d.as_ref().map_or(std::ptr::null(), |f| f as *const FRect)))
     }
 }
 unsafe extern "C" fn present(r: *mut c_void) {
+    // SAFETY: r is the caller's live renderer
     unsafe { SDL_RenderPresent(r) };
 }
 unsafe extern "C" fn create_texture_from_surface(r: *mut c_void, s: *mut c_void) -> *mut c_void {
+    // SAFETY: r and s are the caller's live renderer and surface; SDL copies the pixels and leaves s to the caller
     unsafe { SDL_CreateTextureFromSurface(r, s) }
 }
 unsafe extern "C" fn query_texture(t: *mut c_void, format: *mut u32, access: *mut c_int, w: *mut c_int, h: *mut c_int) -> c_int {
+    // SAFETY: t is the caller's texture, fw and fh are locals, and each out pointer is written only when it is not null
     unsafe {
         let (mut fw, mut fh) = (0.0f32, 0.0f32);
         let ok = SDL_GetTextureSize(t, &mut fw, &mut fh);
@@ -217,42 +237,56 @@ unsafe extern "C" fn query_texture(t: *mut c_void, format: *mut u32, access: *mu
     }
 }
 unsafe extern "C" fn destroy_texture(t: *mut c_void) {
+    // SAFETY: t came from this backend's create_texture calls and the caller gives it up here
     unsafe { SDL_DestroyTexture(t) }
 }
 unsafe extern "C" fn free_surface(s: *mut c_void) {
+    // SAFETY: s came from this backend's surface calls and the caller gives it up here
     unsafe { SDL_DestroySurface(s) }
 }
 unsafe extern "C" fn poll_event(e: *mut Event) -> c_int {
+    // SAFETY: e is the caller's Event, as large and aligned as SDL3's SDL_Event
     unsafe { SDL_PollEvent(e) as c_int }
 }
 unsafe extern "C" fn wait_event_timeout(e: *mut Event, ms: c_int) -> c_int {
+    // SAFETY: e is the caller's Event, as large and aligned as SDL3's SDL_Event
     unsafe { SDL_WaitEventTimeout(e, ms) as c_int }
 }
 unsafe extern "C" fn create_texture(r: *mut c_void, format: u32, access: c_int, w: c_int, h: c_int) -> *mut c_void {
+    // SAFETY: r is the caller's live renderer; SDL checks the format and size
     unsafe { SDL_CreateTexture(r, format, access, w, h) }
 }
 unsafe extern "C" fn update_texture(t: *mut c_void, rect: *const Rect, px: *const c_void, pitch: c_int) -> c_int {
+    // SAFETY: the caller's px holds pitch bytes for every row of rect (null: of the whole texture), all SDL reads
     unsafe { rc(SDL_UpdateTexture(t, rect, px, pitch)) }
 }
 unsafe extern "C" fn set_texture_blend_mode(t: *mut c_void, mode: c_int) -> c_int {
+    // SAFETY: t is the caller's live texture; SDL refuses a mode it does not know
     unsafe { rc(SDL_SetTextureBlendMode(t, mode as u32)) }
 }
 unsafe extern "C" fn set_texture_alpha_mod(t: *mut c_void, a: u8) -> c_int {
+    // SAFETY: t is the caller's live texture
     unsafe { rc(SDL_SetTextureAlphaMod(t, a)) }
 }
 unsafe extern "C" fn set_texture_color_mod(t: *mut c_void, r: u8, g: u8, b: u8) -> c_int {
+    // SAFETY: t is the caller's live texture
     unsafe { rc(SDL_SetTextureColorMod(t, r, g, b)) }
 }
 unsafe extern "C" fn rw_from_const_mem(mem: *const c_void, size: c_int) -> *mut c_void {
+    // SAFETY: the caller's mem holds size bytes and outlives the stream; a negative size becomes 0, which SDL refuses
     unsafe { SDL_IOFromConstMem(mem, size.max(0) as usize) }
 }
 unsafe extern "C" fn create_rgb_surface_with_format(_flags: u32, w: c_int, h: c_int, _depth: c_int, format: u32) -> *mut c_void {
+    // SAFETY: plain values only; SDL checks them and returns null when it cannot
     unsafe { SDL_CreateSurface(w, h, format) }
 }
 unsafe extern "C" fn create_exported_window(kind: c_int) -> *const c_char {
+    // SAFETY: a plain value in, a string of SDL's or null out
     unsafe { webos::SDL_webOSCreateExportedWindow(kind) }
 }
 unsafe extern "C" fn set_exported_window(id: *const c_char, src: *const Rect, dst: *const Rect) -> c_int {
+    // SAFETY: src and dst are the caller's valid Rects (app.rs passes references), copied because SDL takes them as mutable; id is
+    // its NUL-terminated string
     unsafe {
         let (mut s, mut d) = (*src, *dst);
         webos::SDL_webOSSetExportedWindow(id, &mut s, &mut d) as c_int
@@ -305,6 +339,8 @@ pub fn geometry(ren: *mut c_void, tex: *mut c_void, verts: &[Vertex], idx: &[c_i
     if verts.is_empty() {
         return true;
     }
+    // SAFETY: ren is the live renderer and tex null or a live texture; the counts are the slices' own lengths, Vertex is laid out
+    // as SDL_Vertex (tested in mod.rs), and SDL checks each index against the vertex count
     unsafe {
         SDL_SetRenderDrawBlendMode(ren, super::BLENDMODE_BLEND as u32);
         SDL_RenderGeometry(ren, tex, verts.as_ptr(), verts.len() as c_int, if idx.is_empty() { std::ptr::null() } else { idx.as_ptr() }, idx.len() as c_int)
@@ -314,13 +350,16 @@ pub fn geometry(ren: *mut c_void, tex: *mut c_void, verts: &[Vertex], idx: &[c_i
 /// A texture into a rectangle at sub-pixel coordinates
 pub fn copy_f(ren: *mut c_void, tex: *mut c_void, src: Option<&Rect>, dst: &FRect) {
     let s = src.map(frect);
+    // SAFETY: ren and tex are the caller's live renderer and texture; s and dst outlive the call
     unsafe { SDL_RenderTexture(ren, tex, s.as_ref().map_or(std::ptr::null(), |f| f as *const FRect), dst) };
 }
 
 /// What is on screen to a PNG file (the development preview: `KANAL_PREVIEW`)
 pub fn save_png(ren: *mut c_void, path: &str) -> Result<(), String> {
     let p = CString::new(path).map_err(|e| e.to_string())?;
+    // SAFETY: SDL_GetError never returns null, and its string is copied at once
     let err = || unsafe { CStr::from_ptr(SDL_GetError()).to_string_lossy().into_owned() };
+    // SAFETY: ren is the live renderer; s is checked for null, used while it is ours and destroyed once, and p outlives the save
     unsafe {
         let s = SDL_RenderReadPixels(ren, std::ptr::null());
         if s.is_null() {
@@ -333,6 +372,8 @@ pub fn save_png(ren: *mut c_void, path: &str) -> Result<(), String> {
 }
 
 pub fn surface_pixels(surf: *mut c_void) -> (c_int, *mut c_void) {
+    // SAFETY: surf is a live surface of the SDL3 backend (`Sdl::surface_pixels` picks by backend), and SurfaceHead is the start of
+    // its SDL_Surface
     let head = unsafe { &*(surf as *const SurfaceHead) };
     (head.pitch, head.pixels)
 }
@@ -350,6 +391,8 @@ struct SurfaceHead {
 
 /// RGBA rows into a new SDL3 surface (RGBA32), or null with SDL's error set
 fn surface_from_rgba(w: u32, h: u32, src: &[u8]) -> *mut c_void {
+    // SAFETY: s is a new surface (null checked) of w x h with 4 bytes a pixel, so each of its h rows has room for row bytes at
+    // pitch; both callers pass src as exactly w*h*4 bytes, and it cannot overlap a surface made here
     unsafe {
         let s = SDL_CreateSurface(w as c_int, h as c_int, super::PIXELFORMAT_RGBA32);
         if s.is_null() {
@@ -382,6 +425,7 @@ unsafe extern "C" fn ttf_init() -> c_int {
     0
 }
 unsafe extern "C" fn open_font(path: *const c_char, size: c_int) -> *mut c_void {
+    // SAFETY: the caller passes a NUL-terminated path (`Ttf::open_font`)
     let path = font_path(&unsafe { CStr::from_ptr(path) }.to_string_lossy());
     let mut fonts = FONTS.lock().unwrap();
     match fonts.get_or_insert_with(Fonts::default).open(&path, size as f32) {
@@ -393,15 +437,19 @@ unsafe extern "C" fn open_font(path: *const c_char, size: c_int) -> *mut c_void 
     }
 }
 unsafe extern "C" fn render_utf8_blended(font: *mut c_void, text: *const c_char, c: Color) -> *mut c_void {
+    // SAFETY: font is a Face open_font boxed and nothing frees, and text the caller's NUL-terminated string
     let (face, s) = unsafe { (&*(font as *const Face), CStr::from_ptr(text).to_string_lossy()) };
     let (w, h, alpha) = face.render_alpha(&s);
     let px: Vec<u8> = alpha.iter().flat_map(|&a| [c.r, c.g, c.b, (a as u16 * c.a as u16 / 255) as u8]).collect();
     surface_from_rgba(w as u32, h as u32, &px)
 }
 unsafe extern "C" fn font_height(font: *mut c_void) -> c_int {
+    // SAFETY: font is a Face open_font boxed and nothing frees
     unsafe { &*(font as *const Face) }.height()
 }
 unsafe extern "C" fn size_utf8(font: *mut c_void, text: *const c_char, w: *mut c_int, h: *mut c_int) -> c_int {
+    // SAFETY: font is a Face open_font boxed and nothing frees, text the caller's NUL-terminated string, and w and h are null or
+    // valid to write
     unsafe {
         let face = &*(font as *const Face);
         let l = face.layout(&CStr::from_ptr(text).to_string_lossy());
@@ -421,6 +469,8 @@ unsafe extern "C" fn img_init(flags: c_int) -> c_int {
     flags
 }
 unsafe extern "C" fn load_rw(io: *mut c_void, free: c_int) -> *mut c_void {
+    // SAFETY: io is the caller's open stream, not used again after it is closed here (free != 0); data has the size bytes SDL_ReadIO
+    // may write
     unsafe {
         let size = SDL_GetIOSize(io).max(0) as usize;
         let mut data = vec![0u8; size];
@@ -454,6 +504,8 @@ mod tests {
         // The real SDL3 (the host's) behind Img/Sdl: an SDL_IOStream in, a surface out, as images.rs uses them
         let (sdl, _, img) = tables();
         let data = std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/sdl/fixtures/tile.png")).unwrap();
+        // SAFETY: data and junk outlive the streams over them, which load_rw closes; s is not null when its head is read, and is freed
+        // once, after the last use of head
         unsafe {
             let rw = (sdl.rw_from_const_mem)(data.as_ptr() as *const c_void, data.len() as c_int);
             let s = (img.load_rw)(rw, 1);

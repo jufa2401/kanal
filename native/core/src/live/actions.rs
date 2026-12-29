@@ -273,7 +273,7 @@ mod tests {
         assert_eq!(item.path, "/episode/t_1");
         assert_eq!(item.image, "https://x/i.jpg");
         // Rounds to whole seconds: 1500 ms rounds to 2 s
-        let mut q = p.clone();
+        let mut q = p;
         q.end = q.start + 1500;
         assert_eq!(programme_item(&q, &dr1()).duration_s, 2);
         q.end = q.start + 1499;
@@ -366,7 +366,7 @@ mod tests {
         let m = more_about(0, &p, &c, p.start + 60_000);
         assert_eq!(m.meta, "DR1  ·  20:45 – 21:30  ·  45 min");
         // No description
-        let mut q = p.clone();
+        let mut q = p;
         q.description.clear();
         assert_eq!(more_about(0, &q, &c, now).text, NO_TEXT);
     }
@@ -424,7 +424,7 @@ mod tests {
         let e = LiveEvent::from_raw(&raw).unwrap();
         // The recording is its page path (the number at its end is the old backend's id, unknown to the new one)
         assert_eq!(e, LiveEvent { vod_path: "/se/testkamp_123456".into(), ..event("2026-12-03T18:00:00Z", "2026-12-03T20:00:00Z", "/se/testkamp_123456", "192100") });
-        let mut raw2 = raw.clone();
+        let mut raw2 = raw;
         raw2["customFields"]["VodItemPath"] = json!("/se/testkamp-genudsendelse_123457");
         let e2 = LiveEvent::from_raw(&raw2).unwrap();
         assert_eq!((e2.vod_id.as_str(), e2.vod_path.as_str()), ("/se/testkamp-genudsendelse_123457", "/se/testkamp-genudsendelse_123457"));
@@ -441,7 +441,7 @@ mod tests {
         let e = LiveEvent::from_raw(&new).unwrap();
         assert_eq!((e.channel_id.as_str(), e.vod_id.as_str(), e.vod_path.as_str()), ("1d3b66b5-c688-4127-99d7-ab648bff6c85", "", ""));
         // Without ChannelId: the number of ChannelItemPath
-        let mut no_id = new.clone();
+        let mut no_id = new;
         no_id["customFields"] = json!({"ChannelItemPath": "/kanal/dr2_20876"});
         assert_eq!(LiveEvent::from_raw(&no_id).unwrap().channel_id, "20876");
         assert!(LiveEvent::from_raw(&json!({"type": "episode"})).is_none());

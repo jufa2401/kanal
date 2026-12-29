@@ -203,10 +203,13 @@ pub struct Img {
 
 /// A symbol of a dlopened library as the function type of the field it fills
 fn sym<T: Copy>(lib: &Library, path: &str, name: &[u8]) -> Result<T, String> {
+    // SAFETY: T is the function type of the field being filled, declared there as in the library's C header; the caller keeps lib
+    // beside the pointer, so it stays loaded
     unsafe { lib.get::<T>(name).map(|s| *s).map_err(|e| format!("{path}: {e}")) }
 }
 
 fn open_lib(path: &str) -> Result<Library, String> {
+    // SAFETY: only the TV's own system libraries (SDL2, its ttf and image, libwebp) are opened, whose initialisers are safe to run
     unsafe { Library::new(path).map_err(|e| format!("{path}: {e}")) }
 }
 
@@ -239,11 +242,13 @@ pub const BLENDMODE_BLEND: c_int = 1;
 
 impl Sdl {
     pub fn error(&self) -> String {
+        // SAFETY: SDL_GetError never returns null, and its string is copied before another SDL call can change it
         unsafe { CStr::from_ptr((self.get_error)()).to_string_lossy().into_owned() }
     }
 
     pub fn hint(&self, name: &str, value: &str) {
         let (n, v) = (CString::new(name).unwrap(), CString::new(value).unwrap());
+        // SAFETY: n and v are NUL-terminated and outlive the call; SDL copies them
         unsafe {
             (self.set_hint)(n.as_ptr(), v.as_ptr());
         }
@@ -271,6 +276,7 @@ impl Sdl {
             return sdl3::copy_f(ren, tex, src, dst);
         }
         let d = dst.round();
+        // SAFETY: ren and tex are the caller's live renderer and texture; src is null or a reference, and d outlives the call
         unsafe { (self.copy)(ren, tex, src.map_or(std::ptr::null(), |r| r as *const Rect), &d) };
     }
 
@@ -304,6 +310,8 @@ pub struct Text {
 impl Text {
     pub fn new(sdl: &Sdl, ttf: &Ttf, ren: *mut c_void, font: *mut c_void, s: &str, color: Color) -> Option<Text> {
         let c = CString::new(s).ok()?;
+        // SAFETY: ren and font are the caller's live renderer and font, and c outlives the call that reads it. surf and tex are
+        // checked for null, surf is freed once after the texture has its pixels, and w and h are locals
         unsafe {
             let surf = (ttf.render_utf8_blended)(font, c.as_ptr(), color);
             if surf.is_null() {
@@ -356,6 +364,8 @@ fn open(sdl: Sdl, ttf: Ttf, img: Img, w: c_int, h: c_int) -> Result<Started, Str
     sdl.hint("SDL_WEBOS_CURSOR_SLEEP_TIME", "1000");
     // SDL2: linear filtering, so scaled artwork (the focus lift) stays smooth (SDL3 textures are linear already)
     sdl.hint("SDL_RENDER_SCALE_QUALITY", "1");
+    // SAFETY: the calls run in the order SDL asks (init first, quit last, on this thread); win and ren are checked for null before
+    // use, title outlives the call that reads it, and nothing is used after the quit of a failed start
     unsafe {
         if (sdl.init)(INIT_VIDEO | INIT_EVENTS) != 0 {
             let e = format!("SDL_Init: {}", sdl.error());

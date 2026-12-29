@@ -864,7 +864,7 @@ impl App {
     /// Every screen alive: the stack's and the sections built so far
     fn each_view(&mut self, env: &mut Env, mut call: impl FnMut(&mut dyn View, &mut Ctx)) {
         let live = &self.live;
-        for v in self.stack.iter_mut() {
+        for v in &mut self.stack {
             call(&mut **v, ctx!(env, live));
         }
         for v in self.sections.values_mut() {
@@ -1078,6 +1078,7 @@ pub fn run() -> Result<(), String> {
 
     // The video window the media server draws into, full screen under this surface
     // (Without one the screens still work and the log says why video cannot show)
+    // SAFETY: the video subsystem is up; the id returned is null (checked) or a NUL-terminated string SDL keeps, copied at once
     let window_id = unsafe {
         let p = (sdl.create_exported_window)(0);
         if p.is_null() {
@@ -1089,6 +1090,7 @@ pub fn run() -> Result<(), String> {
     };
     let full = Rect { x: 0, y: 0, w: W, h: H };
     let window_cstr = CString::new(window_id.clone()).unwrap();
+    // SAFETY: the id is a live CString and both rects are locals SDL only reads during the call
     let placed = unsafe { (sdl.set_exported_window)(window_cstr.as_ptr(), &full, &full) };
     crate::log(&format!("video window {window_id} placed: {placed}"));
     let media = Media::spawn(APP_ID.to_string(), window_id, net);
@@ -1103,8 +1105,10 @@ pub fn run() -> Result<(), String> {
         let mut ev = Event::default();
         let idle = app.life.hidden() || Instant::now() >= env.redraw_until;
         let mut got = if idle {
+            // SAFETY: ev is a whole SDL_Event (128 bytes, aligned to 8) for SDL to fill, on the thread that started SDL
             unsafe { (sdl.wait_event_timeout)(&mut ev, app.wait_ms()) }
         } else {
+            // SAFETY: as above: ev is a whole SDL_Event, on the thread that started SDL
             unsafe { (sdl.poll_event)(&mut ev) }
         };
         while got != 0 {
@@ -1125,6 +1129,7 @@ pub fn run() -> Result<(), String> {
                     }
                 }
             }
+            // SAFETY: as above: ev is a whole SDL_Event, on the thread that started SDL
             got = unsafe { (sdl.poll_event)(&mut ev) };
         }
         app.key_tick(&mut env);
@@ -1145,6 +1150,7 @@ pub fn run() -> Result<(), String> {
         if want != video_at {
             video_at = want;
             let dst = if want == [0; 4] { full } else { Rect { x: want[0], y: want[1], w: want[2], h: want[3] } };
+            // SAFETY: the id is a live CString and both rects are locals SDL only reads during the call
             let ok = unsafe { (sdl.set_exported_window)(window_cstr.as_ptr(), &full, &dst) };
             crate::log(&format!("video window {} {} {} {}: {ok}", dst.x, dst.y, dst.w, dst.h));
         }
@@ -1163,6 +1169,8 @@ pub fn run() -> Result<(), String> {
     }
     crate::log("leaving");
     drop(app);
+    // SAFETY: ren and win are the ones sdl::start made, destroyed once, renderer first; nothing is drawn after this (app is
+    // gone, and Gfx and Images have no Drop that would touch a texture)
     unsafe {
         (sdl.destroy_renderer)(ren);
         (sdl.destroy_window)(win);

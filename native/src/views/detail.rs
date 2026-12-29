@@ -310,7 +310,7 @@ impl DetailView {
         if let Some(first) = &first {
             self.buttons.add(&play_label(self.season, first));
         }
-        self.list_title = title.clone();
+        self.list_title = title;
         let listable = plan_list_key(&item, true) != ListPlan::Ignore;
         self.list = listable.then(|| ListButton::new(&item));
         self.list_button = self.list.as_ref().map(|b| {
@@ -789,7 +789,7 @@ impl View for DetailView {
                     Zone::Buttons => self.buttons.move_by(d),
                     Zone::Seasons => {
                         self.auto_season = false;
-                        self.select_season(ctx, self.pick.index as i32 + d)
+                        self.select_season(ctx, self.pick.index as i32 + d);
                     }
                     Zone::Episodes => {
                         if let Some(e) = &mut self.episodes {

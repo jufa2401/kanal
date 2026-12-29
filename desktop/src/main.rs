@@ -66,21 +66,21 @@ fn set_up_menus(cx: &mut App) {
             if let Some(w) = cx.active_window().or_else(|| cx.windows().into_iter().next()) {
                 let _ = w.update(cx, |_, window, _| window.toggle_fullscreen());
             }
-        })
+        });
     });
     cx.on_action(|_: &TogglePip, cx| {
         cx.defer(|cx| {
             if let Some(w) = cx.windows().into_iter().find_map(|w| w.downcast::<app::KanalApp>()) {
                 let _ = w.update(cx, |app, _, cx| app.toggle_pip(cx));
             }
-        })
+        });
     });
     cx.on_action(|_: &Minimize, cx| {
         cx.defer(|cx| {
             if let Some(w) = cx.active_window() {
                 let _ = w.update(cx, |_, window, _| window.minimize_window());
             }
-        })
+        });
     });
     cx.bind_keys([
         KeyBinding::new("cmd-q", Quit, None),
@@ -173,10 +173,9 @@ fn main() {
             window_background: WindowBackgroundAppearance::Transparent,
             ..Default::default()
         };
-        let o = opts.clone();
         // Not gpui_kit::open_window: its Root may paint a background over the video hole.
         // Opening is asynchronous since gpui-pre 0.3.16 (official gpui 0.3.0 too); the task must run to the end (dropping it cancels the window).
-        let opening = cx.open_window(options, move |window, cx| cx.new(|cx| app::KanalApp::new(o, window, cx)));
+        let opening = cx.open_window(options, move |window, cx| cx.new(|cx| app::KanalApp::new(opts, window, cx)));
         cx.spawn(async move |cx| {
             if let Err(e) = opening.await {
                 eprintln!("kanal: cannot open a window ({e})");
@@ -230,8 +229,9 @@ fn log_to_file_when_opened_from_finder() {
 fn stderr_is_dev_null() -> bool {
     use std::os::unix::fs::MetadataExt;
     let Ok(null) = std::fs::metadata("/dev/null") else { return false };
-    // SAFETY: fstat fills a zeroed stat for an open descriptor and reads nothing else
+    // SAFETY: stat is a plain C struct of integers, for which all zeros is a valid value
     let mut st: libc::stat = unsafe { std::mem::zeroed() };
+    // SAFETY: `st` is a valid stat to write to; a closed descriptor only makes fstat fail
     if unsafe { libc::fstat(libc::STDERR_FILENO, &mut st) } != 0 {
         return false;
     }
@@ -242,8 +242,9 @@ fn stderr_is_dev_null() -> bool {
 #[cfg(unix)]
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn stderr_is_socket() -> bool {
-    // SAFETY: fstat fills a zeroed stat for an open descriptor and reads nothing else
+    // SAFETY: stat is a plain C struct of integers, for which all zeros is a valid value
     let mut st: libc::stat = unsafe { std::mem::zeroed() };
+    // SAFETY: `st` is a valid stat to write to; a closed descriptor only makes fstat fail
     unsafe { libc::fstat(libc::STDERR_FILENO, &mut st) == 0 && (st.st_mode & libc::S_IFMT) == libc::S_IFSOCK }
 }
 

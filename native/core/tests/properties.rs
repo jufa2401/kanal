@@ -98,7 +98,7 @@ proptest! {
         bom in any::<bool>(), ids in any::<bool>(), comma in any::<bool>(),
     ) {
         let parsed = subtitles::parse_vtt(&render(&cues, eol, bom, ids, comma));
-        let mut expected = cues.clone();
+        let mut expected = cues;
         expected.sort_by_key(|c| c.start_ms);
         prop_assert_eq!(parsed.len(), expected.len());
         for (p, e) in parsed.iter().zip(&expected) {
@@ -125,8 +125,8 @@ proptest! {
             let t = secs(ms);
             let visible: Vec<&str> = parsed.iter().filter(|c| c.start <= t && t < c.end).map(|c| c.text.as_str()).collect();
             let expected = if visible.is_empty() { None } else { Some(visible.join("\n")) };
-            prop_assert_eq!(track.text_at(t).map(str::to_string), expected.clone(), "at {}", t);
-            prop_assert_eq!(track.text_at_ms(ms).map(str::to_string), expected, "at {} ms", ms);
+            prop_assert_eq!(track.text_at(t), expected.as_deref(), "at {}", t);
+            prop_assert_eq!(track.text_at_ms(ms), expected.as_deref(), "at {} ms", ms);
         }
         prop_assert_eq!(track.text_at(f64::NAN), None);
         prop_assert_eq!(track.text_at(-1.0), None);

@@ -131,6 +131,7 @@ impl Gfx {
     /// Start of a frame: clear to colour (alpha 0 = the video plane shows through)
     pub fn begin(&mut self, c: Color) {
         self.frame += 1;
+        // SAFETY: ren is the renderer this Gfx was made with, alive until `app::run` ends
         unsafe {
             (self.sdl.set_draw_blend_mode)(self.ren, sdl::BLENDMODE_NONE);
             (self.sdl.set_draw_color)(self.ren, c.r, c.g, c.b, c.a);
@@ -143,6 +144,7 @@ impl Gfx {
             let r = self.sdl.save_png(self.ren, &path);
             crate::log(&format!("preview: screen to {path}: {r:?}"));
         }
+        // SAFETY: ren is the renderer this Gfx was made with, alive until `app::run` ends
         unsafe { (self.sdl.present)(self.ren) };
         if self.texts.len() > TEXT_CAP {
             let frame = self.frame;
@@ -150,6 +152,7 @@ impl Gfx {
                 self.texts.iter().filter(|(_, t)| frame - t.used > 120).map(|(k, _)| k.clone()).collect();
             for k in old {
                 if let Some(t) = self.texts.remove(&k) {
+                    // SAFETY: the texture was just taken out of the map that owned it, so it is destroyed once and not drawn again
                     unsafe { (self.sdl.destroy_texture)(t.tex.ptr) };
                 }
             }
@@ -158,6 +161,7 @@ impl Gfx {
 
     /// Drawing is cut off outside r until the next call with None (a scrolling strip: the guide's window, the shelf)
     pub fn clip(&mut self, r: Option<Rect>) {
+        // SAFETY: ren is this Gfx's live renderer; the pointer is null or to r, which outlives the call
         unsafe { (self.sdl.set_clip_rect)(self.ren, r.as_ref().map_or(std::ptr::null(), |r| r as *const Rect)) };
     }
 
@@ -166,6 +170,7 @@ impl Gfx {
         if r.w <= 0 || r.h <= 0 {
             return;
         }
+        // SAFETY: ren is this Gfx's live renderer, and r outlives the call that reads it
         unsafe {
             (self.sdl.set_draw_blend_mode)(self.ren, sdl::BLENDMODE_NONE);
             (self.sdl.set_draw_color)(self.ren, 0, 0, 0, 0);
@@ -177,6 +182,7 @@ impl Gfx {
         if c.a == 0 || r.w <= 0 || r.h <= 0 {
             return;
         }
+        // SAFETY: ren is this Gfx's live renderer, and r outlives the call that reads it
         unsafe {
             (self.sdl.set_draw_blend_mode)(self.ren, sdl::BLENDMODE_BLEND);
             (self.sdl.set_draw_color)(self.ren, c.r, c.g, c.b, c.a);
@@ -185,6 +191,8 @@ impl Gfx {
     }
 
     fn copy(&self, tex: *mut c_void, src: Option<Rect>, dst: Rect, c: Color) {
+        // SAFETY: tex is a texture of this renderer still kept by its owner, or null (`make_tex` failed), which SDL refuses; src and
+        // dst outlive the call
         unsafe {
             (self.sdl.set_texture_color_mod)(tex, c.r, c.g, c.b);
             (self.sdl.set_texture_alpha_mod)(tex, c.a);
@@ -268,11 +276,11 @@ impl Gfx {
 
     /// A vertical gradient: from colour `top` at alpha a0 to alpha a1 at the bottom (same colour)
     pub fn gradient_v(&mut self, dst: Rect, c: Color, a0: f32, a1: f32) {
-        self.gradient(dst, c, a0, a1, true)
+        self.gradient(dst, c, a0, a1, true);
     }
 
     pub fn gradient_h(&mut self, dst: Rect, c: Color, a0: f32, a1: f32) {
-        self.gradient(dst, c, a0, a1, false)
+        self.gradient(dst, c, a0, a1, false);
     }
 
     fn gradient(&mut self, dst: Rect, c: Color, a0: f32, a1: f32, vertical: bool) {
@@ -298,6 +306,8 @@ impl Gfx {
         let amount = ((hi - lo) * 255.0).round() as u8;
         let col = rgba(c.r, c.g, c.b, amount);
         let flip = a1 > a0;
+        // SAFETY: tex is one of this Gfx's own gradient textures, or null (`make_tex` failed), which SDL refuses; the rects are locals
+        // that outlive each call
         unsafe {
             (self.sdl.set_texture_color_mod)(tex, col.r, col.g, col.b);
             (self.sdl.set_texture_alpha_mod)(tex, col.a);
@@ -369,6 +379,7 @@ impl Gfx {
     /// `image` at sub-pixel coordinates
     pub fn image_f(&mut self, tex: *mut c_void, dst: FRect, alpha: f32) {
         let c = white(alpha);
+        // SAFETY: tex is a texture of this renderer still kept by its owner, or null, which SDL refuses
         unsafe {
             (self.sdl.set_texture_color_mod)(tex, c.r, c.g, c.b);
             (self.sdl.set_texture_alpha_mod)(tex, c.a);
@@ -383,6 +394,7 @@ impl Gfx {
 
     pub fn drop_texture(&mut self, tex: Tex) {
         if !tex.ptr.is_null() {
+            // SAFETY: not null, made by `texture_rgba` on this renderer, and given up by the caller (Tex is neither Copy nor Clone)
             unsafe { (self.sdl.destroy_texture)(tex.ptr) };
         }
     }
@@ -397,6 +409,7 @@ impl Gfx {
             return *p;
         }
         let path = CString::new(if f.bold { FONT_BOLD } else { FONT }).unwrap();
+        // SAFETY: path is NUL-terminated and outlives the call; a failed open is null, which every use checks
         let p = unsafe { (self.ttf.open_font)(path.as_ptr(), f.size) };
         if p.is_null() {
             crate::log(&format!("TTF_OpenFont {f:?} failed"));
@@ -408,7 +421,11 @@ impl Gfx {
     /// The height of a line of text in font f
     pub fn line_height(&mut self, f: Font) -> i32 {
         let p = self.font_ptr(f);
-        if p.is_null() { f.size } else { unsafe { (self.ttf.font_height)(p) } }
+        if p.is_null() {
+            return f.size;
+        }
+        // SAFETY: p is an open font (null checked above), kept open as long as this Gfx
+        unsafe { (self.ttf.font_height)(p) }
     }
 
     pub fn measure(&mut self, f: Font, s: &str) -> i32 {
@@ -424,6 +441,7 @@ impl Gfx {
         if p.is_null() {
             return 0;
         }
+        // SAFETY: p is an open font (null checked above), c outlives the call, and w and h are locals
         unsafe { (self.ttf.size_utf8)(p, c.as_ptr(), &mut w, &mut h) };
         w
     }
@@ -440,6 +458,7 @@ impl Gfx {
             return None;
         }
         let t = sdl::Text::new(&self.sdl, &self.ttf, self.ren, p, s, rgba(255, 255, 255, 255))?;
+        // SAFETY: `Text::new` returned it, so the texture is live and not null
         unsafe { (self.sdl.set_texture_blend_mode)(t.tex, sdl::BLENDMODE_BLEND) };
         let out = (t.tex, t.w, t.h);
         self.texts.insert(key, TextTex { tex: Tex { ptr: t.tex, w: t.w, h: t.h }, used: frame });

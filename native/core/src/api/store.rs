@@ -682,7 +682,7 @@ mod tests {
         let broken = sealer();
         broken.broken.store(true, Ordering::SeqCst);
         let s = Store::open(&path);
-        assert!(s.use_sealer(broken.clone(), None).unwrap_err().contains("cannot seal"));
+        assert!(s.use_sealer(broken, None).unwrap_err().contains("cannot seal"));
         assert_eq!(s.sealer_name(), None);
         assert_eq!(raw_file(&path)["kanal.v1.session"]["refreshToken"], "r");
         assert_eq!(s.load_value(keys::SESSION), Some(session("r")));
@@ -746,7 +746,7 @@ mod tests {
         // Logged out: the item still in the keychain never comes back
         s.remove(keys::SESSION);
         let next = Store::open(&path);
-        next.use_sealer(sealer(), Some(keychain.clone())).unwrap();
+        next.use_sealer(sealer(), Some(keychain)).unwrap();
         assert_eq!(next.load_value(keys::SESSION), None);
     }
 
@@ -777,7 +777,7 @@ mod tests {
         keychain.unavailable.store(false, Ordering::SeqCst);
         keychain.set(keys::SESSION, "{broken").unwrap();
         let again = Store::open(&path);
-        again.use_sealer(sealer(), Some(keychain.clone())).unwrap();
+        again.use_sealer(sealer(), Some(keychain)).unwrap();
         assert_eq!(again.load_value(keys::SESSION), None);
         assert_eq!(raw_file(&path)["kanal.v1.keychainSessionChecked"], true);
     }

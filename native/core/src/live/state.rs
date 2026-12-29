@@ -420,7 +420,7 @@ mod tests {
         assert_eq!(s.programmes_for(&c).len(), 2);
         let g = Arc::new(vec![Programme { id: "g".into(), ..Default::default() }]);
         assert!(s.set_guide(DR1_ID, g.clone()));
-        assert!(!s.set_guide(DR1_ID, g.clone()), "the same list is no change");
+        assert!(!s.set_guide(DR1_ID, g), "the same list is no change");
         assert_eq!(s.programmes_for(&c)[0].id, "g");
         assert!(s.set_guide(DR1_ID, Arc::new(vec![])), "a new list is");
     }

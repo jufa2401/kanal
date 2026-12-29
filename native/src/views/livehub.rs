@@ -423,7 +423,7 @@ impl LiveHub {
             Some(Err(e)) => crate::log(&format!("live schedules: {e}")),
             None => {}
         }
-        for (id, ask) in self.guide_asks.iter_mut() {
+        for (id, ask) in &mut self.guide_asks {
             match ask.pending.poll() {
                 Some(Ok(list)) => {
                     if self.data.set_guide(id, list) {
@@ -714,7 +714,7 @@ mod tests {
         let mut t = Tuner::new();
         let w = lp::Wishes::default();
         let first_cmd = t.tune(&d, 0, &w, 0).unwrap();
-        let first = master(Some(first_cmd.clone()));
+        let first = master(Some(first_cmd));
         // Plays and moves for 3 s, then freezes
         let (at, r) = watch(&mut t, &d, 500, 30_000, |n| playing_at(n.min(3000))).expect("a stall");
         assert!((7000..=9500).contains(&at), "after about four frozen seconds: {at}");

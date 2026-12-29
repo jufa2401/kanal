@@ -92,11 +92,14 @@ impl Holder {
         if (w, h) != self.size {
             let bytes = w * h * 4;
             // A fresh memfd reads as zeros: XRGB 0 is black, so no mapping is needed
+            // SAFETY: the name is a NUL-terminated literal; memfd_create only reads it
             let fd = unsafe { libc::memfd_create(c"kanal-video-holder".as_ptr(), libc::MFD_CLOEXEC) };
             if fd < 0 {
                 return Err("memfd_create failed".into());
             }
+            // SAFETY: memfd_create just returned this descriptor (checked above) and nothing else owns it
             let fd = unsafe { OwnedFd::from_raw_fd(fd) };
+            // SAFETY: `fd` is open and owned here; ftruncate touches no memory of ours
             if unsafe { libc::ftruncate(fd.as_raw_fd(), bytes as libc::off_t) } != 0 {
                 return Err("ftruncate failed".into());
             }
@@ -180,6 +183,7 @@ impl VideoOut for WaylandOut {
         let sink = gst::ElementFactory::make("waylandsink").build().map_err(|e| format!("waylandsink: {e}"))?;
         tight_buffers_only(&sink);
         // Share GPUI's wl_display, so the holder surface is valid for the sink
+        // SAFETY: GPUI's wl_display lives as long as the app; the function returns a new context whose only reference is ours
         let ctx: gst::Context = unsafe { glib::translate::from_glib_full(gst_wl_display_handle_context_new(self.display)) };
         sink.set_context(&ctx);
         let overlay = sink.dynamic_cast_ref::<gstreamer_video::VideoOverlay>().ok_or("waylandsink is not a VideoOverlay")?;

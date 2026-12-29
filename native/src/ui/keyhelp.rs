@@ -62,10 +62,10 @@ fn draw_lg(gfx: &mut Gfx, colours_on: bool) {
     for r in 0..4 {
         gfx.round_fill(rect(ox + s(24), oy + s(70 + r * 38), s(200), s(32)), s(16), PAD_ROW);
     }
-    for k in REMOTE.iter() {
+    for k in &REMOTE {
         draw_key(gfx, ox, oy, k);
     }
-    for (x, y, w, text) in REMOTE_LABELS.iter() {
+    for (x, y, w, text) in &REMOTE_LABELS {
         let tw = gfx.measure(F_LABEL, text);
         gfx.text_in(F_LABEL, text, ox + s(*x) + (s(*w) - tw) / 2, oy + s(*y), 15, white(0.3));
     }
@@ -85,7 +85,7 @@ fn draw_gtv(gfx: &mut Gfx) {
     let (ox, oy) = (s(130), s(64));
     gfx.round_fill(rect(ox, oy, s(180), s(592)), s(90), BODY);
     draw_wheel(gfx, ox + s(18), oy + s(34));
-    for k in REMOTE_GTV.iter() {
+    for k in &REMOTE_GTV {
         draw_key(gfx, ox, oy, k);
     }
 }
@@ -318,10 +318,10 @@ mod tests {
 
     #[test]
     fn both_remotes_fit_the_screen() {
-        for k in REMOTE.iter() {
+        for k in &REMOTE {
             assert!(s(96) + s(k.x + k.w) <= s(96 + 248) && s(8) + s(k.y + k.h) <= s(8 + 704), "{:?}", k.parts);
         }
-        for k in REMOTE_GTV.iter() {
+        for k in &REMOTE_GTV {
             assert!(s(130) + s(k.x + k.w) <= s(130 + 180) + 20 && s(64) + s(k.y + k.h) <= s(64 + 592), "{:?}", k.parts);
         }
         assert!(s(8 + 620 + 18) < s(8 + 704));

@@ -261,7 +261,7 @@ impl View for SearchView {
         ctx.gfx.text_in(F_STATUS, &status, PAD, STATUS_Y - off, STATUS_H, white(0.6));
 
         let mut y = ROWS_Y - off;
-        for row in self.rows.iter_mut() {
+        for row in &mut self.rows {
             let pitch = row_pitch(row.data.kind);
             if y < H && y + pitch > 0 {
                 row.prefetch(ctx);

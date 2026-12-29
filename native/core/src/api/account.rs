@@ -144,7 +144,7 @@ pub fn to_item(raw: &Value) -> Item {
             start: super::auth::parse_iso_ms(start).unwrap_or(0),
             end: super::auth::parse_iso_ms(end).unwrap_or(0),
             channel_id: id_text(&cf["ChannelId"]),
-            vod_id: vod_id.to_string(),
+            vod_id,
         });
     }
     item

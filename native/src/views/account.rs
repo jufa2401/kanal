@@ -400,7 +400,6 @@ impl View for AccountView {
         self.name = auth.profile_name();
         if self.logged_in {
             if self.name.is_empty() && !self.name_job.waiting() {
-                let auth = auth.clone();
                 self.name_job = ctx.jobs.run(move |_| Ok(auth.load_profile_name()));
             }
             if let Some(Ok(name)) = self.name_job.poll() {

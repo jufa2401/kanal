@@ -465,7 +465,7 @@ mod tests {
         assert_eq!(stream_for(&c, Variant::Syn, 720), StreamSource::Direct("https://h/syn".into()));
         assert_eq!(stream_for(&c, Variant::Subtitles, 720).url(), "https://h/sub");
         // A variant stream the channel lacks: the master
-        let mut bare = c.clone();
+        let mut bare = c;
         bare.hls_syn.clear();
         assert!(matches!(stream_for(&bare, Variant::Syn, 1080), StreamSource::Master { .. }));
     }

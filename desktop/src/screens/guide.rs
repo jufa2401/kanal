@@ -452,7 +452,7 @@ impl Screen for GuideScreen {
                 .gap(px(4.0))
                 .child(div().text_size(px(15.0)).text_color(theme::white(0.6)).child(format!("{channel}{}  ·  {}", if on { "  ·  Nu" } else { "" }, kanal_core::live::state::programme_when(&p, ui.now_ms))))
                 .child(div().text_size(px(26.0)).font_weight(FontWeight::BOLD).line_clamp(2).child(p.title.clone()))
-                .child(div().text_size(px(15.0)).line_height(px(22.0)).text_color(theme::white(0.8)).line_clamp(4).child(p.description.clone()))
+                .child(div().text_size(px(15.0)).line_height(px(22.0)).text_color(theme::white(0.8)).line_clamp(4).child(p.description))
                 .child(div().pt(px(4.0)).text_size(px(13.0)).text_color(theme::white(0.4)).child("i eller højreklik: hele teksten"))
         });
         let info = info.or_else(|| {

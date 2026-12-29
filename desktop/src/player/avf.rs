@@ -72,6 +72,7 @@ define_class!(
 impl PipDelegate {
     fn new(mtm: MainThreadMarker, view: Retained<NSView>) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(PipIvars { events: RefCell::new(Vec::new()), view });
+        // SAFETY: NSObject's `init` with its real signature, on a freshly allocated object whose ivars are set
         unsafe { msg_send![super(this), init] }
     }
 }
@@ -118,12 +119,15 @@ pub struct AvPlayer {
 }
 
 fn seconds(t: CMTime) -> Option<f64> {
+    // SAFETY: CMTimeGetSeconds takes the time by value and gives NaN or infinity for one that is not numeric
     let s = unsafe { t.seconds() };
     s.is_finite().then_some(s)
 }
 
 /// `seekToTime:` lands on a keyframe (seconds off); zero tolerance lands on the time itself
 fn seek_player(p: &AVPlayer, to: f64, how: Seek) {
+    // SAFETY: `p` is main-thread only, so this is the main thread; `to` is not NaN after `max`, and `kCMTimeZero` is a
+    // constant of CoreMedia, which is linked
     unsafe {
         let t = CMTime::with_seconds(to.max(0.0), 600);
         match how {
@@ -139,6 +143,7 @@ impl AvPlayer {
         // What AVPlayer decodes besides H.264, for a variant Kanal pins itself (`hls::pick`; from a master AVPlayer picks
         // its own): HEVC on every Mac this app runs on (Apple silicon), AV1 where VideoToolbox decodes it in hardware
         // (M3 and later; AVFoundation has no software AV1)
+        // SAFETY: matches VideoToolbox's C declaration; it takes a codec code by value and accepts any
         let av1 = unsafe { VTIsHardwareDecodeSupported(u32::from_be_bytes(*b"av01")) } != 0;
         kanal_core::hls::set_decodes(kanal_core::hls::Decodes { hevc: true, av1 });
         eprintln!("kanal: decodes H.264, HEVC{}", if av1 { ", AV1" } else { " (no AV1 in hardware)" });
@@ -146,13 +151,18 @@ impl AvPlayer {
         let RawWindowHandle::AppKit(h) = handle.as_raw() else { return Err("not an AppKit window".into()) };
         // SAFETY: GPUI's AppKit handle is its live NSView (GPUIView) for the window's lifetime
         let gpui_view: &NSView = unsafe { h.ns_view.cast::<NSView>().as_ref() };
+        // SAFETY: the superview is not retained by the getter, but the window's contentView is alive here: GPUI's live view is
+        // in it, and nothing runs in between on this (the main) thread
         let content = unsafe { gpui_view.superview() }.ok_or("GPUI's view has no superview")?;
 
         // A black, layer-hosting view over the whole window; the player's layer goes inside it
         let view = NSView::initWithFrame(NSView::alloc(mtm), content.bounds());
         view.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable);
         let root = CALayer::new();
+        // SAFETY: a nil player is allowed: the layer shows nothing until `setPlayer`
         let layer = unsafe { AVPlayerLayer::playerLayerWithPlayer(None) };
+        // SAFETY: on the main thread (`mtm`) with live objects; the gravity is one of AVFoundation's own constants, checked for
+        // null by the binding's `Option`
         unsafe {
             root.setBackgroundColor(Some(&CGColor::new_generic_gray(0.0, 1.0)));
             if let Some(g) = AVLayerVideoGravityResizeAspect {
@@ -166,11 +176,14 @@ impl AvPlayer {
         // Below GPUI's view: the OSD and subtitles GPUI draws stay on top of the video
         content.addSubview_positioned_relativeTo(&view, NSWindowOrderingMode::Below, None);
         // PiP is made at once: AVKit needs a while (the layer showing frames) before it allows starting
+        // SAFETY: a class method without arguments
         let pip = unsafe { AVPictureInPictureController::isPictureInPictureSupported() }
+            // SAFETY: a fresh allocation and a live layer, on the main thread (`mtm`); the controller retains the layer
             .then(|| unsafe { AVPictureInPictureController::initWithPlayerLayer(AVPictureInPictureController::alloc(), &layer) })
             .flatten()
             .map(|c| {
                 let d = PipDelegate::new(mtm, view.clone());
+                // SAFETY: the delegate is held weakly by the controller and implements its protocol; it is kept next to it in `pip`
                 unsafe { c.setDelegate(Some(ProtocolObject::from_ref(&*d))) };
                 (c, d)
             });
@@ -195,8 +208,10 @@ impl AvPlayer {
     fn start_pip_when_possible(&mut self, out: &mut Vec<PlayerEvent>) {
         let Some(asked) = self.pip_wanted else { return };
         let Some((c, _)) = &self.pip else { return };
+        // SAFETY: a getter on the controller we retain, on the main thread (`AvPlayer` cannot leave it)
         if unsafe { c.isPictureInPicturePossible() } {
             self.pip_wanted = None;
+            // SAFETY: AVKit has just said that it can start, on the main thread
             unsafe { c.startPictureInPicture() };
         } else if asked.elapsed() > PIP_WAIT {
             self.pip_wanted = None;
@@ -205,10 +220,13 @@ impl AvPlayer {
     }
 
     fn error(&self) -> Option<String> {
+        // SAFETY: the player is retained by `self` and main-thread only, so this is the main thread; the item comes back retained
         let item = unsafe { self.player.as_ref()?.currentItem() }?;
+        // SAFETY: `item` is retained and main-thread only, as its player
         if unsafe { item.status() } != AVPlayerItemStatus::Failed {
             return None;
         }
+        // SAFETY: as above; the error is nil or an NSError
         Some(unsafe { item.error() }.map(|e| e.localizedDescription().to_string()).unwrap_or_else(|| "playback failed".into()))
     }
 
@@ -216,11 +234,14 @@ impl AvPlayer {
     fn start_when_ready(&mut self) {
         let Some(start) = self.pending_start else { return };
         let Some(p) = &self.player else { return };
+        // SAFETY: the player is retained by `self` and main-thread only; the item comes back retained
         let Some(item) = (unsafe { p.currentItem() }) else { return };
+        // SAFETY: `item` is retained and main-thread only, as its player
         if unsafe { item.status() } == AVPlayerItemStatus::ReadyToPlay {
             self.pending_start = None;
             // The resume position exactly, not the keyframe before it
             seek_player(p, start, Seek::Exact);
+            // SAFETY: `p` is retained by `self` and main-thread only
             unsafe { p.play() };
         }
     }
@@ -233,7 +254,9 @@ impl Player for AvPlayer {
 
     fn load_at(&mut self, url: &str, start: f64) -> Result<(), String> {
         let ns_url = NSURL::URLWithString(&NSString::from_str(url)).ok_or_else(|| format!("bad URL {url}"))?;
+        // SAFETY: a valid NSURL, on the main thread (`mtm`)
         let player = unsafe { AVPlayer::playerWithURL(&ns_url, self.mtm) };
+        // SAFETY: both players are retained and main-thread only; the layer retains the new one
         unsafe {
             if let Some(old) = &self.player {
                 old.pause();
@@ -242,6 +265,7 @@ impl Player for AvPlayer {
         }
         self.pending_start = (start > 0.0).then_some(start);
         if self.pending_start.is_none() {
+            // SAFETY: `player` is retained and main-thread only
             unsafe { player.play() };
         }
         self.player = Some(player);
@@ -251,12 +275,14 @@ impl Player for AvPlayer {
 
     fn play(&mut self) {
         if let Some(p) = &self.player {
+            // SAFETY: `p` is retained by `self` and main-thread only
             unsafe { p.play() }
         }
     }
 
     fn pause(&mut self) {
         if let Some(p) = &self.player {
+            // SAFETY: `p` is retained by `self` and main-thread only
             unsafe { p.pause() }
         }
     }
@@ -275,11 +301,14 @@ impl Player for AvPlayer {
         if let Some(s) = self.pending_start {
             return Some(s);
         }
+        // SAFETY: the player is retained by `self` and main-thread only; the time is returned by value
         seconds(unsafe { self.player.as_ref()?.currentTime() })
     }
 
     fn duration(&self) -> Option<f64> {
+        // SAFETY: the player is retained by `self` and main-thread only; the item comes back retained
         let item = unsafe { self.player.as_ref()?.currentItem() }?;
+        // SAFETY: `item` is retained and main-thread only; the time is returned by value
         seconds(unsafe { item.duration() }) // indefinite (NaN) for live
     }
 
@@ -292,6 +321,7 @@ impl Player for AvPlayer {
             return PlayState::Loading;
         }
         // In PiP the layer in the window shows nothing (not "ready"), the video plays on in the PiP window
+        // SAFETY: a getter on the layer `self` retains, on the main thread (`AvPlayer` cannot leave it)
         let ready = unsafe { self.layer.isReadyForDisplay() } || self.pip_active();
         if let (Some(pos), Some(dur)) = (self.position(), self.duration())
             && dur > 0.0
@@ -299,6 +329,7 @@ impl Player for AvPlayer {
         {
             return PlayState::Ended;
         }
+        // SAFETY: `p` is retained by `self` and main-thread only
         match unsafe { p.timeControlStatus() } {
             AVPlayerTimeControlStatus::Playing if ready => PlayState::Playing,
             AVPlayerTimeControlStatus::Paused => PlayState::Paused,
@@ -341,26 +372,35 @@ impl Player for AvPlayer {
 
     fn stats(&self) -> Stats {
         let mut s = Stats::default();
+        // SAFETY: the player is retained by `self` and main-thread only; the item comes back retained
         let Some(item) = self.player.as_ref().and_then(|p| unsafe { p.currentItem() }) else { return s };
+        // SAFETY: `item` is retained and main-thread only; the size is returned by value
         let size = unsafe { item.presentationSize() };
         if size.width > 0.0 {
             s.width = Some(size.width as u32);
             s.height = Some(size.height as u32);
         }
         // The video track's rate as it plays (0 until frames come)
+        // SAFETY: `item` is main-thread only, and the array retains its tracks while they are read
         s.frame_rate = unsafe { item.tracks() }.iter().map(|t| unsafe { t.currentVideoFrameRate() }).find(|f| *f > 0.0);
+        // SAFETY: `item` is retained and main-thread only; the log is nil or a retained snapshot
         if let Some(log) = unsafe { item.accessLog() } {
+            // SAFETY: the log is retained; its events are an array of AVPlayerItemAccessLogEvent
             let events = unsafe { log.events() };
             // One access-log event per variant switch; the counts add up over all of them
             let (mut dropped, mut stalls) = (0i64, 0i64);
-            for e in events.iter() {
+            for e in &events {
+                // SAFETY: `e` is retained by the array; the count is negative when unknown
                 dropped += unsafe { e.numberOfDroppedVideoFrames() }.max(0) as i64;
+                // SAFETY: as above
                 stalls += unsafe { e.numberOfStalls() }.max(0) as i64;
             }
             s.dropped_frames = Some(dropped);
             s.stalls = Some(stalls);
             if let Some(last) = events.lastObject() {
+                // SAFETY: `last` is retained; the rate is returned by value
                 s.indicated_bitrate = Some(unsafe { last.indicatedBitrate() });
+                // SAFETY: as above
                 s.observed_bitrate = Some(unsafe { last.observedBitrate() });
             }
         }
@@ -372,6 +412,7 @@ impl Player for AvPlayer {
         self.pending_start = None;
         self.pip_wanted = None;
         if let Some(p) = self.player.take() {
+            // SAFETY: `p` is retained and main-thread only; a nil player takes the layer's away
             unsafe {
                 p.pause();
                 self.layer.setPlayer(None);
@@ -381,6 +422,7 @@ impl Player for AvPlayer {
 
     fn set_volume(&mut self, gain: f64) {
         if let Some(p) = &self.player {
+            // SAFETY: `p` is retained by `self` and main-thread only; the gain is in the 0 to 1 it takes
             unsafe { p.setVolume(gain.clamp(0.0, 1.0) as f32) }
         }
     }
@@ -388,6 +430,7 @@ impl Player for AvPlayer {
     fn set_muted(&mut self, on: bool) {
         // Each load makes a new AVPlayer, which starts with sound
         if let Some(p) = &self.player {
+            // SAFETY: `p` is retained by `self` and main-thread only
             unsafe { p.setMuted(on) }
         }
     }
@@ -398,6 +441,7 @@ impl Player for AvPlayer {
             if self.player.is_none() {
                 return Err("Der afspilles ikke noget".into());
             }
+            // SAFETY: a getter on the controller we retain, on the main thread (`AvPlayer` cannot leave it)
             if !unsafe { c.isPictureInPictureActive() } {
                 self.pip_wanted = Some(Instant::now());
                 let mut out = Vec::new();
@@ -405,7 +449,9 @@ impl Player for AvPlayer {
             }
         } else {
             self.pip_wanted = None;
+            // SAFETY: a getter on the controller we retain, on the main thread (`AvPlayer` cannot leave it)
             if unsafe { c.isPictureInPictureActive() } {
+                // SAFETY: the same controller, still on the main thread
                 unsafe { c.stopPictureInPicture() };
             }
         }
@@ -413,6 +459,7 @@ impl Player for AvPlayer {
     }
 
     fn pip_active(&self) -> bool {
+        // SAFETY: a getter on the controller we retain, on the main thread (`AvPlayer` cannot leave it)
         self.pip.as_ref().is_some_and(|(c, _)| unsafe { c.isPictureInPictureActive() })
     }
 

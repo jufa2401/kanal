@@ -986,7 +986,7 @@ mod tests {
         // The list's size comes with it (it makes the "Se alle" tile), the tiles are catalogue items with progress
         assert_eq!((row.size, items.len()), (31, 2));
         assert_eq!((items[0].id.as_str(), items[0].show_id.as_str(), items[0].duration, items[0].progress), ("4001", "77", 1000, 0.25));
-        assert_eq!(with_more(&row, items.clone()).last().unwrap().title, "Se alle");
+        assert_eq!(with_more(&row, items).last().unwrap().title, "Se alle");
         // Its asks went to the non-CDN host with the profile token
         let first = &http.requests()[0];
         assert!(first.url.starts_with(&format!("{}/account/profile/continue?page=1&sub=Registered&page_size=24", super::super::account::API_LOGIN)));

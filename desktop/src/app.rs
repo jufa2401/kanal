@@ -152,12 +152,9 @@ impl KanalApp {
         // Workers wake the UI thread when a job or a picture is done
         let (wake_tx, wake_rx) = unbounded::<()>();
         let wake_tx = Arc::new(Mutex::new(wake_tx));
-        let wake: Wake = {
-            let tx = wake_tx.clone();
-            Arc::new(move || {
-                let _ = tx.lock().map(|t| t.unbounded_send(()));
-            })
-        };
+        let wake: Wake = Arc::new(move || {
+            let _ = wake_tx.lock().map(|t| t.unbounded_send(()));
+        });
         {
             let w = wake.clone();
             kanal_core::jobs::set_wake_hook(move || w());
@@ -1172,7 +1169,7 @@ impl Render for KanalApp {
             .on_key_down(cx.listener(|app, ev: &KeyDownEvent, window, cx| app.on_key(ev, window, cx)))
             .on_mouse_move(cx.listener(|app, ev: &MouseMoveEvent, window, cx| {
                 app.drag_move(ev, window);
-                app.mouse_moved(f32::from(ev.position.x), f32::from(ev.position.y), cx)
+                app.mouse_moved(f32::from(ev.position.x), f32::from(ev.position.y), cx);
             }))
             .on_mouse_up(MouseButton::Left, cx.listener(|app, _, _, cx| {
                 app.drag_armed = false;

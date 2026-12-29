@@ -154,7 +154,7 @@ mod tests {
         assert_eq!(fs::read(prev.join("store.json")).unwrap(), before);
         // A later start keeps Kanal's copy: a logout is not undone by any old dir
         s.remove(keys::SESSION);
-        assert_eq!(data_dir_from(None, Some(home.clone().into()), &media, &temp), dir);
+        assert_eq!(data_dir_from(None, Some(home.into()), &media, &temp), dir);
         assert!(Store::open(dir.join("store.json")).load_value(keys::SESSION).is_none());
     }
 
@@ -172,7 +172,7 @@ mod tests {
         assert_eq!(Store::open(dir.join("store.json")).load_value(keys::SESSION).unwrap()["refreshToken"], "tv-r");
         // A later start keeps the persistent copy (a logout there is not undone by the temp dir)
         Store::open(dir.join("store.json")).remove(keys::SESSION);
-        assert_eq!(data_dir_from(None, Some(home.clone().into()), &media, &temp), dir);
+        assert_eq!(data_dir_from(None, Some(home.into()), &media, &temp), dir);
         assert!(Store::open(dir.join("store.json")).load_value(keys::SESSION).is_none());
     }
 

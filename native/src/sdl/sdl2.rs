@@ -101,6 +101,8 @@ struct SurfaceHead {
 }
 
 pub fn surface_pixels(surf: *mut c_void) -> (c_int, *mut c_void) {
+    // SAFETY: surf is a live surface of the SDL2 backend (`Sdl::surface_pixels` picks by backend), and SurfaceHead is the start of
+    // its SDL_Surface
     let head = unsafe { &*(surf as *const SurfaceHead) };
     (head.pitch, head.pixels)
 }

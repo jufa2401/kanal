@@ -327,7 +327,7 @@ impl Player for GstPlayer {
                     gst::State::Paused
                         if self.state == PlayState::Playing && !self.buffering_paused && !(self.seeking && self.target_playing) =>
                     {
-                        self.state = PlayState::Paused
+                        self.state = PlayState::Paused;
                     }
                     _ => {}
                 },

@@ -299,7 +299,7 @@ impl Ui<'_, '_> {
                         return;
                     }
                     let (moved, ended) = (entity.clone(), entity);
-                    let at = track.clone();
+                    let at = track;
                     window.on_mouse_event(move |ev: &MouseMoveEvent, phase, _, cx| {
                         if phase == DispatchPhase::Bubble && ev.pressed_button == Some(MouseButton::Left) {
                             let level = level_at(at.get(), ev.position.x);

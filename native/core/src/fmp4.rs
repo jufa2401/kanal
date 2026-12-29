@@ -36,7 +36,7 @@ fn boxes(data: &[u8]) -> Vec<([u8; 4], usize, usize, usize)> {
         }
         let end = at.saturating_add(size).min(data.len());
         out.push((kind, at + head, end, at));
-        at = at.saturating_add(size);
+        at = end;
     }
     out
 }

@@ -4,7 +4,7 @@
 
 use kanal_core::api::{account, catalog, http, playback, schedules, search};
 use kanal_core::danish_time::{self, DAY_MS, HOUR_MS, MIN_MS};
-use kanal_core::{hls, subtitles};
+use kanal_core::{fmp4, hls, iframes, subtitles};
 use percent_encoding::percent_decode_str;
 use proptest::prelude::*;
 use serde_json::{Map, Number, Value};
@@ -281,6 +281,50 @@ proptest! {
         let m = playback::parse_master(&text, &base);
         let _ = playback::pick_variant(&m.variants, 720);
         let _ = playback::playlist_encryption(&text);
+    }
+}
+
+// ---- fragmented MP4 (the scrub preview's keyframes)
+
+/// A box's size field when it is not the right one: the 32-bit number, and the 64-bit one after it
+type BoxSize = Option<(u32, Option<u64>)>;
+
+/// A box: its size field right, too small, too large or 64-bit
+fn mp4_box() -> impl Strategy<Value = Vec<u8>> {
+    let kind = prop_oneof![Just(*b"moof"), Just(*b"traf"), Just(*b"tfhd"), Just(*b"trun"), Just(*b"mdat"), Just(*b"avcC"), any::<[u8; 4]>()];
+    let size = prop_oneof![4 => Just(None), 1 => any::<u32>().prop_map(|n| Some((n, None))), 1 => prop_oneof![any::<u64>(), Just(u64::MAX)].prop_map(|n| Some((1, Some(n))))];
+    let leaf = (kind.clone(), size.clone(), proptest::collection::vec(any::<u8>(), 0..40));
+    let make = |(kind, size, body): ([u8; 4], BoxSize, Vec<u8>)| {
+        let (n, long) = size.unwrap_or((body.len() as u32 + 8, None));
+        let mut b = n.to_be_bytes().to_vec();
+        b.extend(kind);
+        b.extend(long.iter().flat_map(|l| l.to_be_bytes()));
+        b.extend(body);
+        b
+    };
+    leaf.prop_map(make).prop_recursive(3, 24, 4, move |inner| (kind.clone(), size.clone(), proptest::collection::vec(inner, 0..4).prop_map(|v| v.concat())).prop_map(make))
+}
+
+proptest! {
+    #[test]
+    fn mp4_parsers_never_panic(boxes in proptest::collection::vec(mp4_box(), 0..4), junk in proptest::collection::vec(any::<u8>(), 0..60)) {
+        for data in [boxes.concat(), junk] {
+            let _ = fmp4::first_sample(&data);
+            if let Some(cfg) = fmp4::avc_config(&data) {
+                let _ = fmp4::annex_b(&cfg, &data);
+            }
+        }
+    }
+
+    #[test]
+    fn iframe_playlists_never_panic(ranges in proptest::collection::vec((any::<u64>(), proptest::option::of(any::<u64>())), 1..5), seq in any::<u64>(), at in any::<f64>()) {
+        let mut text = format!("#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:10\n#EXT-X-MEDIA-SEQUENCE:{seq}\n#EXT-X-I-FRAMES-ONLY\n#EXT-X-MAP:URI=\"i.mp4\",BYTERANGE=\"800@0\"\n");
+        for (n, o) in &ranges {
+            text += &format!("#EXTINF:10.0,\n#EXT-X-BYTERANGE:{n}{}\nv.mp4\n", o.map(|o| format!("@{o}")).unwrap_or_default());
+        }
+        if let Ok(index) = iframes::parse_index(&text, "https://x/a.m3u8") {
+            prop_assert!(index.at(at).is_some_and(|i| i < ranges.len()));
+        }
     }
 }
 

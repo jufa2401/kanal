@@ -18,7 +18,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::live::{live_now_playing, stream_url, zap_target};
-use super::{Action, Env, Live, Screen, more};
+use super::{Action, Env, Live, PreviewRetry, Screen, more};
 use crate::media::{NowPlaying, Remote};
 use crate::nav::Key;
 use crate::player::{PlayState, VideoRect};
@@ -106,6 +106,7 @@ pub struct GuideScreen {
     preview_due: Option<u64>,
     /// The channel the box was told to play, and the player's state (the picture covers the box until it runs)
     previewing: Option<usize>,
+    preview_retry: PreviewRetry,
     video_state: PlayState,
     /// The half minute the preview was last checked in (a programme beginning or ending under the focus)
     checked: i64,
@@ -113,7 +114,7 @@ pub struct GuideScreen {
 
 impl GuideScreen {
     pub fn new() -> GuideScreen {
-        GuideScreen { row: 0, cell: 0, window: 0, anchor: 0, guides: Vec::new(), asked_at: None, left_at: None, scroll: ScrollHandle::new(), last_vw: 0.0, preview_due: None, previewing: None, video_state: PlayState::Loading, checked: 0 }
+        GuideScreen { row: 0, cell: 0, window: 0, anchor: 0, guides: Vec::new(), asked_at: None, left_at: None, scroll: ScrollHandle::new(), last_vw: 0.0, preview_due: None, previewing: None, preview_retry: PreviewRetry::default(), video_state: PlayState::Loading, checked: 0 }
     }
 
     fn list<'a>(&self, live: &'a Live, row: usize) -> &'a [Programme] {
@@ -229,6 +230,9 @@ impl Screen for GuideScreen {
             if self.preview_due.is_none() && env.live.loaded && wants_preview(env.live, self.row, p.as_ref(), env.now_ms) != self.previewing.is_some() {
                 self.rest(env.mono_ms, PREVIEW_MS as u64);
             }
+        }
+        if self.previewing.is_some() {
+            self.preview_retry.watch(env.video, env.mono_ms);
         }
         let state = env.video.state();
         if state != self.video_state {

@@ -65,6 +65,29 @@ pub enum Action {
     RebuildLive,
 }
 
+/// A live preview whose stream failed or ended is loaded again after `AGAIN_MS`: the network was away, or the computer
+/// slept (only the full-screen player has the fallback ladder)
+#[derive(Default)]
+pub struct PreviewRetry {
+    since: Option<u64>,
+}
+
+impl PreviewRetry {
+    /// Every update while a screen previews a channel
+    pub fn watch(&mut self, video: &mut Video, mono_ms: u64) {
+        if !matches!(video.state(), PlayState::Failed | PlayState::Ended) {
+            self.since = None;
+        } else if mono_ms.saturating_sub(*self.since.get_or_insert(mono_ms)) >= AGAIN_MS
+            && let Some(url) = video.url.clone()
+        {
+            self.since = None;
+            if let Err(e) = video.play(&url, 0.0) {
+                eprintln!("kanal: preview again: {e}");
+            }
+        }
+    }
+}
+
 /// The one video player, under the window, with what it plays
 #[derive(Default)]
 pub struct Video {
@@ -479,6 +502,57 @@ mod tests {
 
     fn item(kind: &str, path: &str) -> Item {
         Item { id: "7".into(), kind: kind.into(), path: path.into(), title: "Testprogram".into(), ..Default::default() }
+    }
+
+    /// A player that counts its loads
+    struct Loads(std::rc::Rc<std::cell::Cell<u32>>, PlayState);
+
+    impl Player for Loads {
+        fn load(&mut self, _url: &str) -> Result<(), String> {
+            self.0.set(self.0.get() + 1);
+            Ok(())
+        }
+        fn play(&mut self) {}
+        fn pause(&mut self) {}
+        fn seek(&mut self, _seconds: f64, _how: crate::player::Seek) {}
+        fn position(&self) -> Option<f64> {
+            None
+        }
+        fn duration(&self) -> Option<f64> {
+            None
+        }
+        fn state(&self) -> PlayState {
+            self.1
+        }
+        fn poll_events(&mut self) -> Vec<crate::player::PlayerEvent> {
+            Vec::new()
+        }
+        fn set_video_rect(&mut self, _rect: VideoRect) {}
+        fn stats(&self) -> crate::player::Stats {
+            Default::default()
+        }
+        fn stop(&mut self) {}
+    }
+
+    #[test]
+    fn a_preview_that_failed_is_loaded_again_after_a_while() {
+        let loads = std::rc::Rc::new(std::cell::Cell::new(0));
+        let mut video = Video { player: Some(Box::new(Loads(loads.clone(), PlayState::Failed))), url: Some("https://x/dr1.m3u8".into()), ..Video::default() };
+        let mut r = PreviewRetry::default();
+        r.watch(&mut video, 1000);
+        r.watch(&mut video, 999 + AGAIN_MS);
+        assert_eq!(loads.get(), 0);
+        r.watch(&mut video, 1000 + AGAIN_MS);
+        assert_eq!(loads.get(), 1);
+        // Still failed: the wait starts over
+        r.watch(&mut video, 1500 + AGAIN_MS);
+        assert_eq!(loads.get(), 1);
+        // It plays: nothing to do, also when it fails much later
+        video.player = Some(Box::new(Loads(loads.clone(), PlayState::Playing)));
+        r.watch(&mut video, 9 * AGAIN_MS);
+        video.player = Some(Box::new(Loads(loads.clone(), PlayState::Failed)));
+        r.watch(&mut video, 10 * AGAIN_MS);
+        assert_eq!(loads.get(), 1);
     }
 
     #[test]

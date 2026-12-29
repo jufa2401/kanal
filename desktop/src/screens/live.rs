@@ -16,7 +16,7 @@ use kanal_core::playstate;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use super::{Action, Env, Live, Screen, more, pick};
+use super::{Action, Env, Live, PreviewRetry, Screen, more, pick};
 use crate::media::{NowPlaying, Remote};
 use crate::nav::Key;
 use crate::player::{PlayState, VideoRect};
@@ -145,6 +145,7 @@ pub struct LiveScreen {
     guides: Vec<(String, GuideAsk)>,
     /// The channel in the box and whether its picture runs
     previewing: Option<usize>,
+    preview_retry: PreviewRetry,
     video_state: PlayState,
     /// What the nav was last given (channels, half minute)
     synced: Option<(usize, i64)>,
@@ -156,7 +157,7 @@ pub struct LiveScreen {
 
 impl LiveScreen {
     pub fn new() -> LiveScreen {
-        LiveScreen { nav: LiveNav::new(), scroll: ScrollHandle::new(), guides: Vec::new(), previewing: None, video_state: PlayState::Loading, synced: None, text_w: preview_box(1280.0).2, settling: true }
+        LiveScreen { nav: LiveNav::new(), scroll: ScrollHandle::new(), guides: Vec::new(), previewing: None, preview_retry: PreviewRetry::default(), video_state: PlayState::Loading, synced: None, text_w: preview_box(1280.0).2, settling: true }
     }
 
     fn ask_guide(&mut self, env: &Env, id: Option<String>) {
@@ -244,6 +245,9 @@ impl Screen for LiveScreen {
         if env.live.state.channels.is_empty() {
             // Nothing to settle on until the channels are here
             self.settling = false;
+        }
+        if self.previewing.is_some() {
+            self.preview_retry.watch(env.video, env.mono_ms);
         }
         let state = env.video.state();
         if let Some(i) = self.previewing {

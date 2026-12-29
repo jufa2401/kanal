@@ -97,8 +97,9 @@ pub struct GuideScreen {
     /// The time Up/Down keeps (the focused programme's start, within the window)
     anchor: i64,
     guides: Vec<Pending<(String, Arc<Vec<Programme>>)>>,
-    asked: bool,
-    started: bool,
+    asked_at: Option<i64>,
+    /// When it was hidden last
+    left_at: Option<i64>,
     scroll: ScrollHandle,
     last_vw: f32,
     /// When the focused programme goes into the box (the app's clock); None when it is settled
@@ -112,7 +113,7 @@ pub struct GuideScreen {
 
 impl GuideScreen {
     pub fn new() -> GuideScreen {
-        GuideScreen { row: 0, cell: 0, window: 0, anchor: 0, guides: Vec::new(), asked: false, started: false, scroll: ScrollHandle::new(), last_vw: 0.0, preview_due: None, previewing: None, video_state: PlayState::Loading, checked: 0 }
+        GuideScreen { row: 0, cell: 0, window: 0, anchor: 0, guides: Vec::new(), asked_at: None, left_at: None, scroll: ScrollHandle::new(), last_vw: 0.0, preview_due: None, previewing: None, video_state: PlayState::Loading, checked: 0 }
     }
 
     fn list<'a>(&self, live: &'a Live, row: usize) -> &'a [Programme] {
@@ -149,6 +150,11 @@ impl GuideScreen {
         true
     }
 
+    /// The channels' own guides are to be fetched (once the channels are here)
+    fn guides_due(&self, env: &Env) -> bool {
+        env.live.loaded && self.asked_at.is_none_or(|at| env.now_ms - at >= HALF_HOUR)
+    }
+
     /// The focus moved: the box follows once it rests
     fn rest(&mut self, mono_ms: u64, wait: u64) {
         self.preview_due = Some(mono_ms + wait);
@@ -161,30 +167,32 @@ impl GuideScreen {
 
 impl Screen for GuideScreen {
     fn show(&mut self, env: &mut Env) {
-        if !self.started {
-            self.started = true;
+        // The first time, and after a while away, at now; back from a programme's page, where it was
+        if self.anchor == 0 || self.left_at.is_some_and(|at| env.now_ms - at >= HALF_HOUR) {
             self.window = origin_for(env.now_ms);
             self.anchor = env.now_ms;
+            let row = self.row;
+            self.focus_row(env.live, row);
         }
         self.rest(env.mono_ms, PREVIEW_MS as u64);
     }
 
-    fn hide(&mut self, _env: &mut Env) {
+    fn hide(&mut self, env: &mut Env) {
+        self.left_at = Some(env.now_ms);
         self.preview_due = None;
         self.previewing = None;
     }
 
     fn update(&mut self, env: &mut Env) -> bool {
         let mut changed = false;
-        // Each channel's own guide (6 hours each way), once the channels are here
-        if !self.asked && env.live.loaded {
-            self.asked = true;
+        // Each channel's own guide (6 hours each way), once the channels are here and again as the hours pass
+        if self.guides_due(env) {
+            self.asked_at = Some(env.now_ms);
             let now = env.now_ms;
             for c in &env.live.state.channels {
                 let (id, cache) = (c.id.clone(), env.live.guide_cache.clone());
                 self.guides.push(env.jobs.run(move |net| schedules::fetch_guide(net, &cache, &id, now, schedules::GUIDE_HOURS).map(|g| (id.clone(), g))));
             }
-            self.focus_row(env.live, 0);
             changed = true;
         }
         for g in &mut self.guides {
@@ -596,6 +604,35 @@ mod tests {
         env.mono_ms = 700;
         s.update(&mut env);
         assert_eq!(s.previewing, Some(1));
+    }
+
+    #[test]
+    fn the_guide_follows_the_clock_after_a_while_away() {
+        let (jobs, mut live) = rig();
+        let mut video = Video::default();
+        let mut s = GuideScreen::new();
+        let mut env = Env { jobs: &jobs, video: &mut video, live: &mut live, actions: Vec::new(), now_ms: T0, mono_ms: 0 };
+        s.show(&mut env);
+        s.update(&mut env);
+        assert_eq!(s.guides.len(), 0, "(no workers: the jobs are lost at once)");
+        // A programme's page for five minutes: the guide stands where it was
+        s.window = T0 + 3 * HOUR_MS;
+        s.hide(&mut env);
+        env.now_ms = T0 + 5 * MIN;
+        s.show(&mut env);
+        assert_eq!(s.window, T0 + 3 * HOUR_MS);
+        assert!(!s.guides_due(&env));
+        // The next evening: at now, and the guides are asked for again
+        s.hide(&mut env);
+        env.now_ms = T0 + 24 * HOUR_MS;
+        s.show(&mut env);
+        assert_eq!((s.window, s.anchor), (origin_for(T0 + 24 * HOUR_MS), T0 + 24 * HOUR_MS));
+        assert!(s.guides_due(&env));
+        // Left open: again after half an hour
+        s.update(&mut env);
+        assert!(!s.guides_due(&env));
+        env.now_ms += HALF_HOUR;
+        assert!(s.guides_due(&env));
     }
 
     #[test]

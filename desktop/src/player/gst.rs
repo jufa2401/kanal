@@ -576,6 +576,64 @@ mod tests {
         assert!((20.0..25.0).contains(&at), "at {at} s");
     }
 
+    /// 12 s of moving picture, a keyframe a second; None without the plugins to make or play it
+    fn film(name: &str) -> Option<std::path::PathBuf> {
+        if ["playbin3", "theoraenc", "theoradec", "oggmux", "oggdemux", "videotestsrc"].iter().any(|e| gst::ElementFactory::find(e).is_none()) {
+            eprintln!("skipped: GStreamer's plugins are not installed");
+            return None;
+        }
+        let path = std::env::temp_dir().join(format!("kanal-{name}-{}.ogv", std::process::id()));
+        let line = format!("videotestsrc num-buffers=300 ! video/x-raw,width=64,height=36,framerate=25/1 ! theoraenc keyframe-force=25 keyframe-freq=25 ! oggmux ! filesink location={}", path.display());
+        let p = gst::parse::launch(&line).unwrap();
+        p.set_state(gst::State::Playing).unwrap();
+        let end = p.bus().unwrap().timed_pop_filtered(gst::ClockTime::from_seconds(60), &[gst::MessageType::Eos, gst::MessageType::Error]).unwrap();
+        assert!(matches!(end.view(), gst::MessageView::Eos(_)), "{end:?}");
+        let _ = p.set_state(gst::State::Null);
+        Some(path)
+    }
+
+    #[test]
+    fn seeks_pauses_and_the_end_of_a_film() {
+        gst::init().unwrap();
+        let Some(file) = film("film") else { return };
+        let mut p = GstPlayer::with_out(Box::new(NoOut));
+        p.load_at(&format!("file://{}", file.display()), 5.0).unwrap();
+        let at = |p: &GstPlayer| p.position().unwrap_or(-1.0);
+        assert!(wait(&mut p, |p| p.state() == PlayState::Playing), "{:?} {:?}", p.state(), p.error);
+        assert!(at(&p) >= 4.9, "resumed at {}", at(&p));
+        // Paused, a seek stays paused, at the target
+        p.pause();
+        assert!(wait(&mut p, |p| p.state() == PlayState::Paused));
+        p.seek(8.0, Seek::Exact);
+        assert!(wait(&mut p, |p| !p.seeking));
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        p.poll_events();
+        assert_eq!((p.state(), (at(&p) * 10.0).round()), (PlayState::Paused, 80.0));
+        p.play();
+        assert!(wait(&mut p, |p| p.state() == PlayState::Playing && at(p) > 8.1), "{:?} {}", p.state(), at(&p));
+        // Playing, a seek plays on
+        p.seek(2.0, Seek::Exact);
+        assert!(wait(&mut p, |p| !p.seeking && p.state() == PlayState::Playing && (2.0..5.0).contains(&at(p))), "{:?} {}", p.state(), at(&p));
+        // A pause right after a seek holds
+        p.seek(3.0, Seek::Exact);
+        p.pause();
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        p.poll_events();
+        assert_eq!((p.state(), (at(&p) * 10.0).round()), (PlayState::Paused, 30.0));
+        // To the end, and again from the start
+        p.seek(11.5, Seek::Exact);
+        p.play();
+        assert!(wait(&mut p, |p| p.state() == PlayState::Ended), "{:?} {}", p.state(), at(&p));
+        p.seek(0.0, Seek::Exact);
+        p.play();
+        assert!(wait(&mut p, |p| p.state() == PlayState::Playing && (0.05..5.0).contains(&at(p))), "{:?} {}", p.state(), at(&p));
+        // The end, then back while it stands there paused
+        p.seek(11.8, Seek::Exact);
+        assert!(wait(&mut p, |p| p.state() == PlayState::Ended), "{:?} {}", p.state(), at(&p));
+        p.stop();
+        let _ = std::fs::remove_file(&file);
+    }
+
     #[test]
     fn a_seek_and_a_pause_before_the_first_data_are_kept() {
         gst::init().unwrap();

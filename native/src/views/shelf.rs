@@ -180,13 +180,22 @@ impl Shelf {
                 let (path, k) = (s.path.clone(), i);
                 self.pending = ctx.jobs.run(move |net| catalog::get_page(net, &path).map(|p| (k, p)));
             }
-        if let Some(Ok((k, page))) = self.pending.poll()
-            && k == self.pick.index {
+        match self.pending.poll() {
+            Some(Ok((k, page))) if k == self.pick.index => {
                 self.shown = k;
                 self.show_episodes(ctx, page.episodes);
                 self.mark();
                 ctx.animate(Duration::from_millis(300));
             }
+            Some(Err(e)) => {
+                crate::log(&format!("shelf: season: {e}"));
+                // (Closed, it opens on the playing season)
+                if self.open {
+                    self.pick.failed(now);
+                }
+            }
+            _ => {}
+        }
         if let Some(r) = &mut self.row {
             r.update(ctx);
         }

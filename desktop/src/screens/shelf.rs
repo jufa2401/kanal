@@ -143,12 +143,20 @@ impl Shelf {
             let (path, k) = (s.path.clone(), i);
             self.job = jobs.run(move |net| catalog::get_page(net, &path).map(|p| (k, p)));
         }
-        if let Some(Ok((k, page))) = self.job.poll()
-            && k == self.pick.index
-        {
-            self.shown = k;
-            self.show(page.episodes);
-            return true;
+        match self.job.poll() {
+            Some(Ok((k, page))) if k == self.pick.index => {
+                self.shown = k;
+                self.show(page.episodes);
+                return true;
+            }
+            Some(Err(e)) => {
+                eprintln!("kanal: shelf: season: {e}");
+                // (Closed, it opens on the playing season)
+                if self.open {
+                    self.pick.failed(now);
+                }
+            }
+            _ => {}
         }
         false
     }
@@ -348,6 +356,24 @@ mod tests {
         s.close();
         s.open();
         assert_eq!((s.pick.index, s.shown), (0, 0), "the tab lit is the season on the strip");
+    }
+
+    #[test]
+    fn a_season_that_did_not_come_is_asked_for_again() {
+        // No workers: every job is lost
+        let jobs = Jobs::new(Net::new(), 0);
+        let mut s = Shelf::default();
+        s.set_page(&page(3), &ep("a", 1));
+        s.open();
+        s.click_tab(2, 0);
+        s.update(&jobs, 1000);
+        s.update(&jobs, 1000);
+        assert_eq!((s.job.waiting(), s.pick.due), (false, Some(31_000)), "failed: again later");
+        // Not over and over for a shelf that is closed
+        s.close();
+        s.update(&jobs, 31_000);
+        s.update(&jobs, 31_000);
+        assert_eq!((s.job.waiting(), s.pick.due), (false, None));
     }
 
     #[test]

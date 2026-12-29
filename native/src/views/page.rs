@@ -96,9 +96,15 @@ impl Hero {
         true
     }
 
+    /// The next banner is due (a single one has nowhere to move to: without this every frame tried, and asked for more
+    /// frames, for as long as it was on screen)
+    fn move_due(&self, now: Instant) -> bool {
+        now >= self.next_at && (self.items.len() > 1 || self.renewed.is_some())
+    }
+
     /// Moves on by itself while on screen, once the next image is here
     fn autoplay(&mut self, ctx: &mut Ctx) {
-        if Instant::now() >= self.next_at {
+        if self.move_due(Instant::now()) {
             let next = self.url(self.index + 1);
             if ctx.images.get(&next).is_some() {
                 self.move_by(1);
@@ -651,5 +657,23 @@ impl View for PageView {
         }
         self.load(ctx);
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_single_banner_has_nowhere_to_move_to() {
+        let banner = |id: &str| Item { id: id.into(), ..Default::default() };
+        let mut h = Hero::new(vec![banner("a")]);
+        let late = h.next_at + HERO_ADVANCE;
+        assert!(!h.move_due(late));
+        // Unless DR has sent others meanwhile
+        h.renew(vec![banner("b"), banner("c")]);
+        assert!(h.move_due(late));
+        let h = Hero::new(vec![banner("a"), banner("b")]);
+        assert!(h.move_due(late) && !h.move_due(h.next_at - HERO_FADE));
     }
 }

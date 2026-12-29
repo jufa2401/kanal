@@ -240,6 +240,8 @@ pub struct VodScreen {
     from: Option<f64>,
     again: bool,
     start_at_s: f64,
+    /// Paused while a stream was being fetched: it is paused as soon as it is sent
+    hold: bool,
     sent: bool,
     sent_at: u64,
     running: bool,
@@ -309,6 +311,7 @@ impl VodScreen {
             from: None,
             again: false,
             start_at_s: 0.0,
+            hold: false,
             sent: false,
             sent_at: 0,
             running: false,
@@ -365,8 +368,12 @@ impl VodScreen {
         self.from = from;
         self.again = again;
         self.sent = false;
+        self.hold = false;
         self.stood_at = 0.0;
         self.running = false;
+        // (Of the title before)
+        self.paused = false;
+        self.ended = false;
         self.was_paused = false;
         self.playback = None;
         self.streams.clear();
@@ -496,6 +503,11 @@ impl VodScreen {
         if let Err(e) = env.video.play(&url, self.start_at_s) {
             return self.fail(env, &e, false);
         }
+        if std::mem::take(&mut self.hold)
+            && let Some(p) = env.video.p()
+        {
+            p.pause();
+        }
         self.sent = true;
         self.sent_at = env.mono_ms;
         self.running = false;
@@ -519,6 +531,7 @@ impl VodScreen {
         eprintln!("kanal: vod {}: {message}", self.item.id);
         self.problem = message.to_string();
         self.retryable = retryable;
+        self.hold = false;
         self.countdown.stop();
         self.menu = None;
         if let Some(p) = env.video.p() {
@@ -810,6 +823,11 @@ impl VodScreen {
 
     // ---- keys and clicks
 
+    /// A stream is being fetched (the first one, or the next after one that failed): it plays when it comes
+    fn loading(&self) -> bool {
+        self.fetch.waiting() || self.prepare.waiting()
+    }
+
     fn toggle(&mut self, env: &mut Env) {
         if !self.problem.is_empty() {
             self.retry_now(env);
@@ -819,9 +837,12 @@ impl VodScreen {
             if let Some(s) = self.suggestion.clone() {
                 self.leave_for(env, s);
             }
-        } else if self.paused || self.ended || (self.sent && env.video.state() == PlayState::Paused) {
+        } else if self.hold || self.paused || self.ended || (self.sent && env.video.state() == PlayState::Paused) {
             // (Paused before the first picture is not `paused` yet: it goes on as well)
-            if let Some(p) = env.video.p() {
+            self.hold = false;
+            if self.sent
+                && let Some(p) = env.video.p()
+            {
                 if self.ended {
                     p.seek(0.0, Seek::Exact);
                 }
@@ -829,12 +850,15 @@ impl VodScreen {
             }
             self.hide_end_card();
             self.show_osd(env, false);
-        } else if self.sent {
-            if let Some(p) = env.video.p() {
-                p.pause();
+        } else if self.sent || self.loading() {
+            self.hold = self.loading();
+            if self.sent {
+                if let Some(p) = env.video.p() {
+                    p.pause();
+                }
+                let at = (self.pos * 1000.0) as u64;
+                self.report(env, at, false);
             }
-            let at = (self.pos * 1000.0) as u64;
-            self.report(env, at, false);
             self.show_osd(env, false);
         }
     }
@@ -933,6 +957,7 @@ impl VodScreen {
         let Some(end) = self.scrub.keys.commit() else { return };
         self.scrub.ended();
         self.seek_to_s(env, end.at, Seek::Exact);
+        self.hold = !play && self.loading();
         if play && let Some(p) = env.video.p() {
             p.play();
         }
@@ -970,6 +995,11 @@ impl VodScreen {
                 }
             }
             self.pos = target;
+            // The stream being fetched takes over from there
+            if self.loading() {
+                self.start_at_s = target;
+                self.stood_at = target;
+            }
         } else {
             self.start_at_s = target;
         }
@@ -1419,7 +1449,7 @@ impl Screen for VodScreen {
             return true;
         }
         // Playing, or loading and about to
-        let going = self.sent && !self.paused && !self.ended && self.problem.is_empty() && env.video.state() != PlayState::Paused;
+        let going = !self.hold && !self.paused && !self.ended && self.problem.is_empty() && if self.sent { env.video.state() != PlayState::Paused } else { self.loading() };
         match cmd {
             Remote::Play if going => {}
             Remote::Pause if !going => {}
@@ -1748,6 +1778,61 @@ mod tests {
         s.update(&mut env);
         s.update(&mut env);
         assert_eq!((s.stream_ix, s.problem.as_str()), (1, ""));
+    }
+
+    /// A job that stays under way
+    fn under_way<T: Send + 'static>() -> (std::sync::mpsc::Sender<()>, kanal_core::jobs::Pending<T>) {
+        let jobs = Jobs::new(Net::new(), 1);
+        let (open, gate) = std::sync::mpsc::channel::<()>();
+        let job = jobs.run(move |_| {
+            let _ = gate.recv();
+            Err("over".into())
+        });
+        (open, job)
+    }
+
+    #[test]
+    fn a_pause_and_a_seek_while_the_next_stream_is_prepared_are_kept() {
+        let jobs = Jobs::new(Net::new(), 0);
+        let mut live = Live::default();
+        let (mut s, mut video, log) = playing();
+        video.player = Some(Box::new(SeekLog(log.clone(), PlayState::Failed)));
+        (s.start_at_s, s.stood_at) = (100.0, 100.0);
+        let (_open, job) = under_way();
+        s.prepare = job;
+        let mut env = Env { jobs: &jobs, video: &mut video, live: &mut live, actions: Vec::new(), now_ms: 0, mono_ms: 10_000 };
+        s.seek_to_s(&mut env, 400.0, Seek::Exact);
+        assert_eq!((s.start_at_s, s.stood_at), (400.0, 400.0));
+        assert!(s.key(Key::Space, &mut env));
+        log.borrow_mut().clear();
+        s.send_play(&mut env, "https://x/2".into());
+        assert_eq!(log.borrow_mut().drain(..).collect::<Vec<_>>(), [(400.0, Seek::Exact), PAUSE]);
+        // Paused and going on again meanwhile: it plays, and an earlier pause is not kept for a later stream
+        s.toggle(&mut env);
+        s.toggle(&mut env);
+        log.borrow_mut().clear();
+        s.send_play(&mut env, "https://x/3".into());
+        assert_eq!(*log.borrow(), [(400.0, Seek::Exact)]);
+    }
+
+    #[test]
+    fn a_pause_before_the_first_stream_is_ready_is_kept() {
+        let jobs = Jobs::new(Net::new(), 0);
+        let mut live = Live::default();
+        let (mut s, mut video, log) = playing();
+        // The title before it ended
+        s.ended = true;
+        let mut env = Env { jobs: &jobs, video: &mut video, live: &mut live, actions: Vec::new(), now_ms: 0, mono_ms: 10_000 };
+        s.begin(&mut env, Item { id: "2".into(), title: "Afsnit 2".into(), ..Default::default() }, None, false);
+        let (_open, job) = under_way();
+        s.prepare = job;
+        log.borrow_mut().clear();
+        assert!(s.remote(Remote::Play, &mut env), "about to play already");
+        assert!(s.remote(Remote::Pause, &mut env));
+        assert!(s.remote(Remote::Pause, &mut env), "a second pause does not undo it");
+        assert!(log.borrow().is_empty(), "nothing for the player of the title before");
+        s.send_play(&mut env, "https://x/1".into());
+        assert_eq!(log.borrow_mut().drain(..).collect::<Vec<_>>(), [PAUSE]);
     }
 
     #[test]

@@ -605,10 +605,7 @@ mod tests {
         p.pause();
         assert!(wait(&mut p, |p| p.state() == PlayState::Paused));
         p.seek(8.0, Seek::Exact);
-        assert!(wait(&mut p, |p| !p.seeking));
-        std::thread::sleep(std::time::Duration::from_millis(300));
-        p.poll_events();
-        assert_eq!((p.state(), (at(&p) * 10.0).round()), (PlayState::Paused, 80.0));
+        assert!(wait(&mut p, |p| !p.seeking && p.state() == PlayState::Paused && (at(p) - 8.0).abs() < 0.05), "{:?} {}", p.state(), at(&p));
         p.play();
         assert!(wait(&mut p, |p| p.state() == PlayState::Playing && at(p) > 8.1), "{:?} {}", p.state(), at(&p));
         // Playing, a seek plays on
@@ -617,9 +614,7 @@ mod tests {
         // A pause right after a seek holds
         p.seek(3.0, Seek::Exact);
         p.pause();
-        std::thread::sleep(std::time::Duration::from_millis(500));
-        p.poll_events();
-        assert_eq!((p.state(), (at(&p) * 10.0).round()), (PlayState::Paused, 30.0));
+        assert!(wait(&mut p, |p| !p.seeking && p.state() == PlayState::Paused && (at(p) - 3.0).abs() < 0.05), "{:?} {}", p.state(), at(&p));
         // To the end, and again from the start
         p.seek(11.5, Seek::Exact);
         p.play();

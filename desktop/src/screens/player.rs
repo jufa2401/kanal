@@ -1213,6 +1213,9 @@ impl Screen for VodScreen {
         let text = if self.running && !self.scrub.active() { self.track.as_ref().and_then(|t| t.text_at(self.pos)).unwrap_or("").to_string() } else { String::new() };
         self.sub_text = text;
         self.osd_visible = self.osd_shown(now);
+        if !self.osd_visible {
+            self.scrub.pointer_gone();
+        }
         let sig = format!(
             "{}|{}|{}|{}|{:.0}|{:.0}|{}|{}|{}|{:?}|{}|{}|{}|{}|{:?}|{}|{:?}",
             self.shelf.sig(),

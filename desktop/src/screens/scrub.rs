@@ -57,6 +57,8 @@ pub struct DeskScrub {
     /// The pointer over the bar (share), and whether a drag runs
     pointer: Option<f32>,
     dragging: bool,
+    /// The pointer left the bar while it drags (no `Leave` comes after the release then)
+    off: bool,
     /// The frames shown lately as images, by keyframe index (newest last, the one showing among them)
     images: VecDeque<(usize, Arc<Image>)>,
 }
@@ -112,6 +114,7 @@ impl DeskScrub {
         match ev {
             BarMouse::Move(s) => {
                 self.pointer = Some(s.clamp(0.0, 1.0));
+                self.off = false;
                 if duration > 0.0 && !self.keys.active() {
                     self.preview.want(jobs, at(s), &[]);
                 }
@@ -123,17 +126,27 @@ impl DeskScrub {
             }
             BarMouse::Up(s) => {
                 let was = std::mem::take(&mut self.dragging);
+                if std::mem::take(&mut self.off) {
+                    self.pointer_gone();
+                }
                 if was { PointerSeek::To(at(s).min((duration - 1.0).max(0.0))) } else { PointerSeek::None }
             }
             BarMouse::Leave => {
-                if !self.dragging {
-                    self.pointer = None;
-                    if !self.keys.active() {
-                        self.preview.stop();
-                    }
+                if self.dragging {
+                    self.off = true;
+                } else {
+                    self.pointer_gone();
                 }
                 PointerSeek::None
             }
+        }
+    }
+
+    /// The pointer is not on the bar any more, or the bar is hidden: its card goes. (While the bar is hidden no
+    /// `Leave` comes, and the card's sake keeps the subtitles away.)
+    pub fn pointer_gone(&mut self) {
+        if self.pointer.take().is_some() && !self.keys.active() {
+            self.preview.stop();
         }
     }
 
@@ -302,6 +315,27 @@ mod tests {
         // Unknown duration: no drag, no card
         s.mouse(&jobs, BarMouse::Down(0.5), 0.0);
         assert_eq!(s.mouse(&jobs, BarMouse::Up(0.5), 0.0), PointerSeek::None);
+    }
+
+    #[test]
+    fn the_card_goes_when_a_drag_ends_off_the_bar_or_the_bar_goes() {
+        let jobs = Jobs::new(Net::new(), 0);
+        let mut s = DeskScrub::default();
+        s.title(Some("https://example.invalid/master.m3u8"));
+        // The pointer leaves the bar while it drags, and lets go there: no second Leave comes
+        s.mouse(&jobs, BarMouse::Down(0.5), 3600.0);
+        s.mouse(&jobs, BarMouse::Leave, 3600.0);
+        assert_eq!(s.mouse(&jobs, BarMouse::Up(0.75), 3600.0), PointerSeek::To(2700.0));
+        assert!(s.card(3600.0).is_none());
+        // Back on the bar before letting go: it hovers there
+        s.mouse(&jobs, BarMouse::Down(0.5), 3600.0);
+        s.mouse(&jobs, BarMouse::Leave, 3600.0);
+        s.mouse(&jobs, BarMouse::Move(0.6), 3600.0);
+        s.mouse(&jobs, BarMouse::Up(0.6), 3600.0);
+        assert!(s.card(3600.0).is_some());
+        // The bar hides under a pointer at rest
+        s.pointer_gone();
+        assert!(s.card(3600.0).is_none());
     }
 
     #[test]
